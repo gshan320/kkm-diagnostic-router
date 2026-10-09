@@ -224,7 +224,13 @@ def _term_in(term: str, text_n: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term)}", text_n) is not None
 
 
-def verify(index: dict | None = None) -> dict:
+def verify(index: dict | None = None, raw_dir: Path = RAW_DIR, only: set[str] | None = None,
+           write: bool = True, kept: list | None = None) -> dict:
+    """Keep each extracted item only if its quote is verbatim in the cited
+    document and one of its terms is in the quote. `write=False` checks a
+    sample (`raw_dir`, optionally `only` these packet stems) without touching
+    condition_cards.json, rejected.json or coverage.json; `kept`, when given,
+    receives every item that passed, for a model A/B."""
     index = index or load_index()
     refs = json.loads(REFS.read_text(encoding="utf-8"))
     pos = {cid: i for i, cid in enumerate(index["ids"])}
@@ -273,7 +279,9 @@ def verify(index: dict | None = None) -> dict:
         alias_of[key] = target
         return card
 
-    for path in sorted(RAW_DIR.glob("*.json")):
+    for path in sorted(raw_dir.glob("*.json")):
+        if only is not None and path.stem not in only:
+            continue
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
@@ -299,6 +307,7 @@ def verify(index: dict | None = None) -> dict:
                 card["acuity"][cond["acuity"]] += 1
             for item in cond.get("items") or []:
                 stats["items"] += 1
+                stats[f"{path.stem}: items"] += 1
                 quote = str(item.get("quote") or "").strip()
                 el = str(item.get("element") or "").strip().lower()
                 el = ELEMENT_ALIASES.get(el, el)
@@ -318,6 +327,8 @@ def verify(index: dict | None = None) -> dict:
                     why = "no match term occurs in the quote"
                 if why:
                     stats["rejected"] += 1
+                    stats["rejected: " + why.split(" '")[0]] += 1
+                    stats[f"{path.stem}: rejected"] += 1
                     rejected.append({"file": path.name, "condition": name, "element": el,
                                      "label": item.get("label"), "reason": why, "quote": quote[:160]})
                     continue
@@ -352,6 +363,9 @@ def verify(index: dict | None = None) -> dict:
                 card["items"].append(row)
                 card["documents"].add(title)
                 stats["kept"] += 1
+                stats[f"{path.stem}: kept"] += 1
+                if kept is not None:
+                    kept.append({"packet": path.stem, "condition": name, **row})
 
     out = []
     for card in cards.values():
@@ -364,6 +378,8 @@ def verify(index: dict | None = None) -> dict:
         card["items"].sort(key=lambda x: (ELEMENTS.index(x["element"]), not x["core"], x["external"]))
         out.append(card)
     out.sort(key=lambda c: c["name"].lower())
+    if not write:
+        return {"cards": len(out), **stats}
     OUT.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     (CARDS_DIR / "rejected.json").write_text(json.dumps(rejected, indent=1, ensure_ascii=False),
                                              encoding="utf-8")
@@ -407,16 +423,68 @@ def coverage(cards: list[dict]) -> dict:
     return {"summary": dict(summary), "cards": rows}
 
 
+def compare(sample_dir: Path) -> dict:
+    """Model A/B on a few packets: the live raw/ extracts against a fresh
+    extraction of the same packets in `sample_dir`. Writes nothing.
+
+    Gate for a full re-extract (2026-10-09): the rejection rate at least
+    halves, verified items per packet do not drop, and no core item is lost.
+    A core item counts as kept when the sample verified one with the same
+    element from the same chunk, or with an overlapping quote."""
+    stems = {p.stem for p in sample_dir.glob("*.json")}
+    if not stems:
+        raise SystemExit(f"no finished packets in {sample_dir}")
+    index = load_index()
+    base_kept: list[dict] = []
+    samp_kept: list[dict] = []
+    base = verify(index, RAW_DIR, stems, write=False, kept=base_kept)
+    samp = verify(index, sample_dir, stems, write=False, kept=samp_kept)
+
+    def rate(st: Counter | dict, key: str = "") -> float:
+        items = st.get(f"{key}: items" if key else "items", 0)
+        return round(100 * st.get(f"{key}: rejected" if key else "rejected", 0) / items, 1) if items else 0.0
+
+    lost = []
+    for b in (x for x in base_kept if x["core"]):
+        qb = norm(b["quote"])
+        if not any(s["packet"] == b["packet"] and s["element"] == b["element"]
+                   and (s["chunk_id"] == b["chunk_id"] or qb in norm(s["quote"]) or norm(s["quote"]) in qb)
+                   for s in samp_kept):
+            lost.append({"packet": b["packet"], "condition": b["condition"], "element": b["element"],
+                         "label": b["label"], "quote": b["quote"][:160]})
+    packets = {st: {"baseline": {"items": base.get(f"{st}: items", 0), "kept": base.get(f"{st}: kept", 0),
+                                 "rejected_pct": rate(base, st)},
+                    "sample": {"items": samp.get(f"{st}: items", 0), "kept": samp.get(f"{st}: kept", 0),
+                               "rejected_pct": rate(samp, st)}} for st in sorted(stems)}
+    reasons = lambda st: {k[len("rejected: "):]: v for k, v in st.items() if k.startswith("rejected: ")}  # noqa: E731
+    gate = {
+        "rejection_halved": rate(samp) <= rate(base) / 2,
+        "kept_per_packet_not_lower": all(v["sample"]["kept"] >= v["baseline"]["kept"] for v in packets.values()),
+        "no_core_item_lost": not lost,
+    }
+    return {
+        "baseline": {"items": base.get("items", 0), "kept": base.get("kept", 0), "rejected_pct": rate(base),
+                     "core_kept": sum(x["core"] for x in base_kept), "reasons": reasons(base)},
+        "sample": {"items": samp.get("items", 0), "kept": samp.get("kept", 0), "rejected_pct": rate(samp),
+                   "core_kept": sum(x["core"] for x in samp_kept), "reasons": reasons(samp)},
+        "packets": packets, "core_lost": lost, "gate": gate, "gate_pass": all(gate.values()),
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--packets", action="store_true", help="write extraction packets from the index")
     ap.add_argument("--verify", action="store_true", help="verify agent extracts and write the cards")
+    ap.add_argument("--verify-dir", type=Path, metavar="DIR",
+                    help="compare a sample extraction in DIR against raw/ for the same packets (writes nothing)")
     args = ap.parse_args()
     if args.packets:
         packets = build_packets()
         print(f"{len(packets)} packets, {sum(p['chars'] for p in packets):,} characters -> {PACKETS_DIR}")
     elif args.verify:
         print(json.dumps(verify(), indent=1))
+    elif args.verify_dir:
+        print(json.dumps(compare(args.verify_dir), indent=1, ensure_ascii=False))
     else:
         ap.print_help()
 

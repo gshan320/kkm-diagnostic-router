@@ -1,0 +1,1040 @@
+{
+ "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+ "document": "# DOC Malaysian Consensus on the Management of Acute and Persistent Hyperkalaemia (2024) | CPG_FULL | population: all",
+ "extractor": "mlx-community/Qwen3.5-9B-6bit",
+ "conditions": [
+  {
+   "name": "hyperkalaemia",
+   "aliases": [
+    "hyperK+",
+    "Hyper K+"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "investigation",
+     "label": "ECG for all patients",
+     "terms": [
+      "ECG",
+      "serum K+"
+     ],
+     "when": [
+      "serum K+>5.5 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1366",
+     "quote": "All patients presenting to the ED with serum K+>5.5 mmol/L should undergo an ECG."
+    },
+    {
+     "element": "treatment",
+     "label": "Initiate treatment strategies",
+     "terms": [
+      "treatment strategies"
+     ],
+     "when": [
+      "serum K+ >6.0 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1366",
+     "quote": "Initiating treatment strategies in the ED is recommended for patients with serum K+ >6.0 mmol/L regardless of ECG changes and in all patients with hyperkalaemic ECG changes."
+    },
+    {
+     "element": "monitoring",
+     "label": "Reassess serum K+ levels",
+     "terms": [
+      "serum K+ levels",
+      "ECG",
+      "vital signs"
+     ],
+     "when": [
+      "until serum K+ improves"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1366",
+     "quote": "Reassess serum K+ levels, and monitor ECG, vital signs, and plasma glucose at a frequency appropriate to the clinical context until the serum K+ improves to <5.5 mmol/L."
+    },
+    {
+     "element": "discharge",
+     "label": "Discharge with preventive care",
+     "terms": [
+      "preventive care",
+      "follow-up appointment"
+     ],
+     "when": [
+      "stable, no indication for admission"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1366",
+     "quote": "Patients who have responded to treatment (i.e., serum K+ <5.5 mmol/L), are stable, with no indication for admission or risk of recurrent hyperK+ may be discharged with preventive care and a follow-up appointment."
+    },
+    {
+     "element": "treatment",
+     "label": "Consider using a K+ binder",
+     "terms": [
+      "K+ binder"
+     ],
+     "when": [
+      "RAASi optimisation",
+      "basic preventive strategies fail"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1366",
+     "quote": "Consider using a K+ binder for RAASi optimisation in patients with known hyperK+ when basic preventive strategies fail."
+    },
+    {
+     "element": "treatment",
+     "label": "Decrease RAASi dosage",
+     "terms": [
+      "RAASi dosage"
+     ],
+     "when": [
+      "mild and moderate hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1366",
+     "quote": "In cases of mild and moderate hyperK+, consider decreasing the RAASi dosage if mitigation strategies prove ineffective for normalising serum K+ levels."
+    },
+    {
+     "element": "treatment",
+     "label": "De-escalate or discontinue RAASi",
+     "terms": [
+      "RAASi"
+     ],
+     "when": [
+      "severe hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1366",
+     "quote": "In cases of severe hyperK+, consider de-escalating or discontinuing RAASi when the risks outweigh the benefits of continuation."
+    },
+    {
+     "element": "referral",
+     "label": "Physician consultation recommended",
+     "terms": [
+      "physician consultation"
+     ],
+     "when": [
+      "unresponsive to treatment"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1367",
+     "quote": "In all cases presenting to the ED with moderate and severe hyperK+ and are unresponsive to treatment, a physician consultation is recommended."
+    }
+   ]
+  },
+  {
+   "name": "hyperkalaemia",
+   "aliases": [
+    "hyperK+",
+    "high potassium"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "red_flag",
+     "label": "life threatening arrhythmia risk",
+     "terms": [
+      "dysrhythmias",
+      "ECG",
+      "6.5 mmol/L"
+     ],
+     "when": [
+      "serum K+ >6.5 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1372",
+     "quote": "Life-threatening cardiac dysrhythmias generally occur at serum K+ levels >6.5 mmol/L, though they can manifest at lower levels in some patients."
+    },
+    {
+     "element": "investigation",
+     "label": "mandatory ECG for high potassium",
+     "terms": [
+      "ECG",
+      "serum K+",
+      "5.5 mmol/L"
+     ],
+     "when": [
+      "serum K+ >5.5 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1374",
+     "quote": "All patients presenting to the ED with serum K+ >5.5 mmol/L must undergo an ECG."
+    },
+    {
+     "element": "treatment",
+     "label": "initiate emergency management strategies",
+     "terms": [
+      "serum K+",
+      "ECG changes",
+      "6.0 mmol/L"
+     ],
+     "when": [
+      "serum K+ >6.0 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1375",
+     "quote": "Initiating treatment strategies in the ED is recommended for patients with serum K+ >6.0 mmol/L regardless of ECG changes and in all patients with hyperkalaemic ECG changes."
+    },
+    {
+     "element": "treatment",
+     "label": "reduce membrane excitability",
+     "terms": [
+      "IV calcium gluconate"
+     ],
+     "when": [
+      "hyperK+"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1375",
+     "quote": "To manage hyperK+ in the emergency setting, treat reversible causes, reduce membrane excitability (e.g., with intravenous [IV] calcium gluconate), and start measures for lowering serum K+."
+    },
+    {
+     "element": "treatment",
+     "label": "rapidly reduce serum K+ levels",
+     "terms": [
+      "IV 50% dextrose",
+      "insulin",
+      "salbutamol"
+     ],
+     "when": [
+      "severe hyperK+"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1375",
+     "quote": "Initial treatment should be with IV 50% dextrose and insulin. This combination is useful for patients with relative contraindications to β-2 agonists and those with severe hyperK+ (serum K+ ≥6.0 mmol/L or associated ECG changes)."
+    },
+    {
+     "element": "treatment",
+     "label": "lower serum K+ via diuretics",
+     "terms": [
+      "Loop diuretics",
+      "thiazide diuretics",
+      "frusemide"
+     ],
+     "when": [
+      "volume overload"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1375",
+     "quote": "Loop or thiazide diuretics may be considered for non-oliguric and volume-overloaded patients."
+    },
+    {
+     "element": "treatment",
+     "label": "use K+-binders for renal insufficiency",
+     "terms": [
+      "K+-binders",
+      "renal insufficiency"
+     ],
+     "when": [
+      "renal insufficiency"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1375",
+     "quote": "K+-binders may be considered for patients with renal insufficiency."
+    },
+    {
+     "element": "treatment",
+     "label": "urgent dialysis for refractory cases",
+     "terms": [
+      "haemodialysis",
+      "renal team"
+     ],
+     "when": [
+      "serum K+ ≥6.5 mmol/L"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1375",
+     "quote": "If the serum K+ remains ≥6.5 mmol/L or pathological ECG changes persist, the renal team should be contacted to arrange for urgent dialysis, as haemodialysis is the definitive measure to reduce serum K+."
+    },
+    {
+     "element": "discharge",
+     "label": "discharge if K+ declines",
+     "terms": [
+      "serum K+",
+      "5.5 mmol/L"
+     ],
+     "when": [
+      "serum K+ declines to ≤5.5 mmol/L"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1372",
+     "quote": "Generally, patients whose serum K+ declines to ≤5.5 mmol/L may be discharged from the ED."
+    }
+   ]
+  },
+  {
+   "name": "acute hyperkalaemia",
+   "aliases": [
+    "hyperK+",
+    "hyperk+"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "monitoring",
+     "label": "monitor ECG and vital signs",
+     "terms": [
+      "ecg",
+      "vital signs",
+      "serum k+"
+     ],
+     "when": [
+      "hyperK+ >6.0 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1377",
+     "quote": "Continuous ECG and/or cardiac monitoring is suggested for all patients treated for acute hyperK+ with serum K+ >6.0 mmol/L."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor glucose levels",
+     "terms": [
+      "glucose",
+      "insulin"
+     ],
+     "when": [
+      "given insulin"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1377",
+     "quote": "Monitor glucose frequently within the first hour, followed by appropriate intervals, depending on the insulin and glucose dose administered."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor serum K+ levels",
+     "terms": [
+      "serum K+",
+      "K+ binder"
+     ],
+     "when": [
+      "post-K+ binder administration"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1377",
+     "quote": "K+- shifting agents Serum K+ levels can be measured at 1-2 hours post-K+ binder administration, followed by regular monitoring at appropriate intervals."
+    },
+    {
+     "element": "discharge",
+     "label": "discharge with preventive care",
+     "terms": [
+      "K+ binder",
+      "follow-up"
+     ],
+     "when": [
+      "stable",
+      "serum K+ <5.5 mmol/L"
+     ],
+     "unless": [
+      "hemodynamic instability",
+      "new ECG changes"
+     ],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1378",
+     "quote": "Healthcare providers may discharge patients who have a repeat serum K+ <5.5 mmol/l, resolved ECG changes, and stable vital parameters, with K+ binders and close follow-up."
+    },
+    {
+     "element": "admission",
+     "label": "admit for unstable patients",
+     "terms": [
+      "admission",
+      "hyperK+"
+     ],
+     "when": [
+      "hemodynamic instability",
+      "new ECG changes"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1378",
+     "quote": "Hemodynamic instability, new or persistent ECG changes, and new onset hyperK+ require admission."
+    },
+    {
+     "element": "referral",
+     "label": "refer for repeat serum K+",
+     "terms": [
+      "referral letter",
+      "serum K+"
+     ],
+     "when": [
+      "before discharge"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1378",
+     "quote": "Provide a referral letter to the nearest healthcare facility for a repeat serum K+ on completion of the K+ binder."
+    },
+    {
+     "element": "avoid",
+     "label": "withhold K+ supplements",
+     "terms": [
+      "K+ supplements",
+      "low K+ diet"
+     ],
+     "when": [
+      "before discharge"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1378",
+     "quote": "Advise them to withhold any K+ supplements and to consume a low K+ diet."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor serum K+ levels",
+     "terms": [
+      "serum K+",
+      "RAAS"
+     ],
+     "when": [
+      "initiation",
+      "up-titration"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1379",
+     "quote": "RAAS should be carefully dosed, and serum K+ levels should be monitored closely after initiation and up-titration."
+    }
+   ]
+  },
+  {
+   "name": "hyperkalaemia",
+   "aliases": [
+    "hyperK+",
+    "high potassium"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "treatment",
+     "label": "reduce dietary potassium intake",
+     "terms": [
+      "diet",
+      "potassium",
+      "intake"
+     ],
+     "when": [
+      "risk of hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1380",
+     "quote": "Guidelines recommend that patients at risk of hyperK+ should reduce their K+ intake in their daily diet."
+    },
+    {
+     "element": "treatment",
+     "label": "educate on hidden potassium sources",
+     "terms": [
+      "processed foods",
+      "potassium",
+      "additives"
+     ],
+     "when": [
+      "CKD or at risk"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1380",
+     "quote": "Patients with CKD or at risk of hyperK+ should also be educated about sources of hidden K+ in processed foods."
+    },
+    {
+     "element": "treatment",
+     "label": "use loop diuretics to enhance excretion",
+     "terms": [
+      "diuretics",
+      "loop diuretics",
+      "excretion"
+     ],
+     "when": [
+      "extracellular volume overload"
+     ],
+     "unless": [
+      "kidney impairment advances"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1380",
+     "quote": "Diuretics, particularly loop diuretics, enhance K+ excretion through urine and are commonly prescribed to prevent an increase of serum K+ and control overload simultaneously."
+    },
+    {
+     "element": "treatment",
+     "label": "consider oral sodium bicarbonate",
+     "terms": [
+      "sodium bicarbonate",
+      "acidosis",
+      "HCO3"
+     ],
+     "when": [
+      "metabolic acidosis",
+      "HCO3 <22 mmol/L"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1380",
+     "quote": "If there is concurrent metabolic acidosis (HCO3 <22 mmol/L), oral sodium bicarbonate (3-5 g/day) can be considered."
+    },
+    {
+     "element": "treatment",
+     "label": "use potassium binders for RAASi optimisation",
+     "terms": [
+      "k+ binder",
+      "RAASi",
+      "hyperK+"
+     ],
+     "when": [
+      "basic preventive strategies fail"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1381",
+     "quote": "consider using a k + binder for raasi optimisation in patients with known hyperk + when basic preventive strategies fail."
+    },
+    {
+     "element": "treatment",
+     "label": "initiate potassium binders to facilitate RAASi",
+     "terms": [
+      "k+ binders",
+      "RAASi",
+      "hyperK+"
+     ],
+     "when": [
+      "hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1381",
+     "quote": "consider initiating k + binders to facilitate raasi optimisation in patients with hyperk +."
+    },
+    {
+     "element": "treatment",
+     "label": "use patiromer to lower hyperkalaemia risk",
+     "terms": [
+      "patiromer",
+      "hyperK+",
+      "MRA"
+     ],
+     "when": [
+      "HF with reduced ejection fraction"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1382",
+     "quote": "patiromer has been found to lower the risk of hyperk + ( > 5. 5 mmol / l ) and reduce the need for mra dose adjustments in patients with hf with reduced ejection fraction and a current history of raasi - related hyperk +."
+    }
+   ]
+  },
+  {
+   "name": "hyperkalaemia",
+   "aliases": [
+    "hyperK+",
+    "high serum K+"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "monitoring",
+     "label": "monitor serum K+ and creatinine",
+     "terms": [
+      "serum K+",
+      "kidney function"
+     ],
+     "when": [
+      "serum K+ >5.0 mmol/L"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1387",
+     "quote": "Serum K+ level and kidney function must be evaluated with every dose adjustment made in patients with serum K+ >5.0 mmol/L."
+    },
+    {
+     "element": "treatment",
+     "label": "temporarily discontinue RAASi",
+     "terms": [
+      "RAASi"
+     ],
+     "when": [
+      "serum K+ >6.5 mmol/L"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1387",
+     "quote": "If clinically indicated, RAASi should be temporarily discontinued, and emergency treatment should be initiated to resolve hyperK+."
+    },
+    {
+     "element": "treatment",
+     "label": "decrease RAASi dosage",
+     "terms": [
+      "RAASi dosage"
+     ],
+     "when": [
+      "mild and moderate hyperK+"
+     ],
+     "unless": [
+      "mitigation strategies prove ineffective"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1386",
+     "quote": "In cases of mild and moderate hyperK+, consider decreasing the RAASi dosage if mitigation strategies prove ineffective."
+    },
+    {
+     "element": "treatment",
+     "label": "discontinue RAASi",
+     "terms": [
+      "RAASi"
+     ],
+     "when": [
+      "severe hyperK+"
+     ],
+     "unless": [
+      "risks outweigh benefits"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1386",
+     "quote": "In cases of severe hyperK+, consider discontinuing RAASi when the risks outweigh the benefits of continuation."
+    },
+    {
+     "element": "treatment",
+     "label": "use K+ binder",
+     "terms": [
+      "K+ binder"
+     ],
+     "when": [
+      "mild and moderate hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1386",
+     "quote": "Consider a K+ binder, if available, to avoid RAASi dose reduction."
+    },
+    {
+     "element": "treatment",
+     "label": "use K+ binder",
+     "terms": [
+      "K+ binder"
+     ],
+     "when": [
+      "severe hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1386",
+     "quote": "Consider a K+ binder, if available, to facilitate reinitiating RAASi."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor serum K+",
+     "terms": [
+      "serum K+"
+     ],
+     "when": [
+      "initiating RAASi"
+     ],
+     "unless": [
+      "high-risk patients"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1384",
+     "quote": "When RAASi are initiated, closer serum K+ monitoring is recommended for high-risk patients (patients with CKD, HF, and/or DM)."
+    }
+   ]
+  },
+  {
+   "name": "hyperkalaemia",
+   "aliases": [
+    "hyperK+",
+    "high potassium"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "treatment",
+     "label": "consider novel K+ binders",
+     "terms": [
+      "patiromer",
+      "SZC"
+     ],
+     "when": [
+      "persistent hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1388",
+     "quote": "Consider using novel K+ binders to optimise the use of RAASi as they have demonstrated long-term efficacy and safety."
+    },
+    {
+     "element": "treatment",
+     "label": "short term CPS option",
+     "terms": [
+      "CPS"
+     ],
+     "when": [
+      "short-term management"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1391",
+     "quote": "The K+ binder, CPS, is an option for the short-term management of hyperK+."
+    },
+    {
+     "element": "referral",
+     "label": "refer unresponsive patients",
+     "terms": [
+      "nephrologist"
+     ],
+     "when": [
+      "unresponsive to treatment"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1393",
+     "quote": "In all cases presenting to the ED with moderate and severe hyperK+ and are unresponsive to treatment, a physician consultation is recommended."
+    },
+    {
+     "element": "referral",
+     "label": "refer persistent ECG changes",
+     "terms": [
+      "ECG abnormalities"
+     ],
+     "when": [
+      "persistent ECG abnormalities"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1393",
+     "quote": "Refer patients with persistent ECG abnormalities to the relevant specialities."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor for rebound hyperK+",
+     "terms": [
+      "rebound hyperK+"
+     ],
+     "when": [
+      "after initial reduction"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1393",
+     "quote": "These patients should also be referred to a physician to monitor for rebound hyperK+ after the initial reduction."
+    },
+    {
+     "element": "avoid",
+     "label": "caution long term CPS use",
+     "terms": [
+      "CPS"
+     ],
+     "when": [
+      "medium- or long-term"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1391",
+     "quote": "CPS use in the medium- and long-term should be done with caution as it may cause bowel necrosis, GI intolerance, hypercalcaemia, and hypomagnesemia."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor GI side effects",
+     "terms": [
+      "GI side effects"
+     ],
+     "when": [
+      "prescribed CPS"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r1391",
+     "quote": "patients prescribed CPS should be closely observed."
+    }
+   ]
+  },
+  {
+   "name": "hyperkalaemia",
+   "aliases": [
+    "hyperK",
+    "hyperK+",
+    "high potassium"
+   ],
+   "parent": "electrolyte disturbance",
+   "population": "all",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "investigation",
+     "label": "baseline ECG for K+ >6",
+     "terms": [
+      "ECG",
+      "K+"
+     ],
+     "when": [
+      "K+ >6 mmol/L"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1396",
+     "quote": "Baseline ECG should be done for all patients presenting to the ED with K+ >6 mmol/L and is recommended for K+ >5.5 mmol/L."
+    },
+    {
+     "element": "monitoring",
+     "label": "reassess K+ ECG vitals glucose",
+     "terms": [
+      "K+",
+      "ECG",
+      "vital signs",
+      "plasma glucose"
+     ],
+     "when": [
+      "clinical context"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1396",
+     "quote": "Reassessment of K+ levels, and ECG, vital signs and plasma glucose monitoring are recommended at a frequency appropriate to the clinical context until the K+ level is normalised."
+    },
+    {
+     "element": "treatment",
+     "label": "initiate acute treatment strategies",
+     "terms": [
+      "acute treatment strategies"
+     ],
+     "when": [
+      "K+ >6 mmol/L",
+      "hyperkalaemic-ECG changes"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r1396",
+     "quote": "Acute treatment strategies should be initiated in patients with K+ >6 mmol/L regardless of baseline ECG findings and in all patients with hyperkalaemic-ECG changes with K+ >5.5 mmol/L."
+    },
+    {
+     "element": "discharge",
+     "label": "discharge stable normalised K+",
+     "terms": [
+      "discharged",
+      "preventive care",
+      "follow-up"
+     ],
+     "when": [
+      "normalised K+ level",
+      "stable",
+      "no other cause for admission"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r1396",
+     "quote": "Post-acute treatment, patients with a normalised K+ level who are stable and do not have any other cause for admission or risk of recurrent hyperK+ may be discharged with preventive care and follow-up."
+    },
+    {
+     "element": "avoid",
+     "label": "avoid SPS due to toxicity",
+     "terms": [
+      "SPS",
+      "GI toxicity"
+     ],
+     "when": [],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "The use of SPS should be avoided due to concerns about severe GI toxicity, low compliance due to poor palatability."
+    },
+    {
+     "element": "referral",
+     "label": "nephrology consult for severe",
+     "terms": [
+      "Nephrology consultation"
+     ],
+     "when": [
+      "moderate and severe hyperK+ unresponsive"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r1397",
+     "quote": "Nephrology consultation is recommended for all patients presenting to the ED with moderate and severe hyperK+ unresponsive to typical emergency treatment."
+    },
+    {
+     "element": "treatment",
+     "label": "de-escalate GDMT if risks high",
+     "terms": [
+      "de-escalation",
+      "discontinuation",
+      "GDMT"
+     ],
+     "when": [
+      "severe hyperK+",
+      "risks outweigh benefits"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "In severe hyperK+, de-escalation or discontinuation of GDMT can be considered when the risks outweigh the benefits of continuation."
+    },
+    {
+     "element": "treatment",
+     "label": "use novel binders for persistent",
+     "terms": [
+      "novel potassium binders",
+      "SZC",
+      "patiromer"
+     ],
+     "when": [
+      "persistent hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "The long-term use of novel potassium binders (SZC or patiromer) for managing persistent hyperK+ may enable guideline-recommended doses of RAASi therapy and allow cardiorenal patients to experience their proven benefits."
+    },
+    {
+     "element": "avoid",
+     "label": "caution with CPS long-term",
+     "terms": [
+      "CPS",
+      "GI side effects",
+      "bowel necrosis"
+     ],
+     "when": [
+      "medium- or long-term"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "CPS should be used with caution in the medium- or long-term as it may cause GI side effects, including bowel necrosis."
+    },
+    {
+     "element": "treatment",
+     "label": "de-escalate GDMT last resort",
+     "terms": [
+      "de-escalation",
+      "discontinuation",
+      "GDMT"
+     ],
+     "when": [
+      "mild and moderate hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "In mild and moderate hyperK+, the de-escalation or discontinuation of GDMTs such as RAASi should only be done as a last resort."
+    },
+    {
+     "element": "treatment",
+     "label": "preventative measures for high-risk",
+     "terms": [
+      "avoidance",
+      "non- disease modifying agents",
+      "foods"
+     ],
+     "when": [
+      "high-risk patients currently not hyperkaliaemic"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "For high-risk patients currently not hyperkaliaemic, preventative measures, such as avoidance of certain non- disease modifying agents and foods, should be considered."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor at-risk patients closely",
+     "terms": [
+      "monitored closely",
+      "strategy"
+     ],
+     "when": [
+      "at risk of hyperK+"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "any",
+     "ref": "r1397",
+     "quote": "Patients at risk of hyperK+ should be monitored closely with a strategy in place to manage K+ levels effectively."
+    }
+   ]
+  }
+ ]
+}

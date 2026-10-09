@@ -7,6 +7,7 @@ Mode B (/api/v1/compare-inquire) Wide retrieval, generating a structured markdow
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -14,6 +15,7 @@ import time
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
+import mlx.core as mx
 from mlx_lm import load
 from mlx_lm.generate import stream_generate
 from mlx_lm.models import cache as cache_mod
@@ -3526,6 +3528,42 @@ def _static_prefix_len(engine, prompt_ids: list[int], system: str) -> int:
     return _common_prefix(prompt_ids, cached)
 
 
+def _cache_trimmable(engine) -> bool:
+    """Whether this model's prompt cache can be rewound (checked once, on an
+    empty cache). Plain attention KV caches can; Qwen3.5's Gated DeltaNet layers
+    keep a recurrent state (ArraysCache) that cannot be rewound to an earlier
+    token, so those models take the snapshot path in _generate instead."""
+    if engine._cache_trimmable is None:
+        engine._cache_trimmable = cache_mod.can_trim_prompt_cache(
+            cache_mod.make_prompt_cache(engine._model))
+    return engine._cache_trimmable
+
+
+def _snapshot_cache(engine, ids: list[int], static_len: int, system: str):
+    """A cache already holding the fixed system prefix, for models whose cache
+    cannot be trimmed.
+
+    The prefix is prefilled once into a cache that never reaches generation;
+    each request starts from a deep copy of it (the same copy mlx-lm's own
+    LRUPromptCache makes). Without this a non-trimmable model re-reads the
+    ~2,000-token system prompt on every request. Returns (cache, reused)."""
+    if static_len < 256:
+        return cache_mod.make_prompt_cache(engine._model), 0
+    prefix = ids[:static_len]
+    snap = engine._prefix_snapshots.get(hash(system))
+    if snap is None or snap[0] != prefix:
+        base = cache_mod.make_prompt_cache(engine._model)
+        for i in range(0, len(prefix), 512):
+            engine._model(mx.array(prefix[i:i + 512])[None], cache=base)
+            mx.eval([c.state for c in base])
+        snap = (prefix, base)
+        engine._prefix_snapshots[hash(system)] = snap
+        log.info("Prompt cache: snapshot of the %d-token system prefix built.", static_len)
+    else:
+        log.info("Prompt cache: reused %d of %d prompt tokens (snapshot).", static_len, len(ids))
+    return copy.deepcopy(snap[1]), static_len
+
+
 def _generate(engine, prompt: str, max_tokens: int, job_id: str = "", system: str = "",
               stats: dict | None = None) -> str:
     """Streamed so progress reflects real work: prefill is exact (mlx-lm reports
@@ -3538,7 +3576,9 @@ def _generate(engine, prompt: str, max_tokens: int, job_id: str = "", system: st
       prompt is prefilled (~15 s at this machine's 135 tok/s). After each run the
       cache is trimmed back to that fixed prefix, so it holds ~300 MB, not the
       ~2 GB of a whole case. Reuse is decided by exact token equality, so a
-      changed system prompt simply rebuilds it.
+      changed system prompt simply rebuilds it. Models whose cache cannot be
+      trimmed (Qwen3.5's DeltaNet layers) instead start each request from a
+      copy of a prefix-only snapshot (_snapshot_cache); same saving.
 
       Loop stop. 2026-09-30, ahf-72f: the model repeated one sentence for 15,418
       characters and ran for 502 s until the token cap. Generation now stops as
@@ -3558,18 +3598,21 @@ def _generate(engine, prompt: str, max_tokens: int, job_id: str = "", system: st
     if use_cache:
         try:
             static_len = _static_prefix_len(engine, ids, system)
-            cache = engine._prompt_cache
-            reuse = _common_prefix(ids, engine._prompt_cache_tokens) if cache is not None else 0
-            reuse = min(reuse, static_len, len(ids) - 1)
-            if cache is not None and reuse >= 256 and cache_mod.can_trim_prompt_cache(cache):
-                extra = cache[0].offset - reuse
-                if extra > 0:
-                    cache_mod.trim_prompt_cache(cache, extra)
+            if not _cache_trimmable(engine):
+                cache, reuse = _snapshot_cache(engine, ids, min(static_len, len(ids) - 1), system)
                 feed = ids[reuse:]
-                log.info("Prompt cache: reused %d of %d prompt tokens.", reuse, len(ids))
             else:
-                cache = cache_mod.make_prompt_cache(engine._model)
-                reuse = 0
+                cache = engine._prompt_cache
+                reuse = _common_prefix(ids, engine._prompt_cache_tokens) if cache is not None else 0
+                reuse = min(reuse, static_len, len(ids) - 1)
+                if cache is not None and reuse >= 256 and cache_mod.can_trim_prompt_cache(cache):
+                    extra = cache[0].offset - reuse
+                    if extra > 0:
+                        cache_mod.trim_prompt_cache(cache, extra)
+                    feed = ids[reuse:]
+                    log.info("Prompt cache: reused %d of %d prompt tokens.", reuse, len(ids))
+                else:
+                    cache = cache_mod.make_prompt_cache(engine._model)
             engine._prompt_cache = cache
             kw["prompt_cache"] = cache
         except Exception as exc:  # the cache is an optimisation, never a failure
@@ -3660,6 +3703,9 @@ class RagEngine:
         self._prompt_cache = None
         self._prompt_cache_tokens: list[int] = []
         self._static_prefix: dict[int, list[int]] = {}
+        # Non-trimmable caches (Qwen3.5): system prompt -> (prefix ids, cache).
+        self._cache_trimmable: bool | None = None
+        self._prefix_snapshots: dict[int, tuple[list[int], list]] = {}
 
     @property
     def model_loaded(self) -> bool:

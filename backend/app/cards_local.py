@@ -8,6 +8,8 @@ quote.
 
     python -m app.cards_local            # every packet without a raw/*.json yet
     python -m app.cards_local --limit 2  # a trial
+    python -m app.cards_local --only <stem> ... --out <dir>   # a model A/B sample;
+        # verify it with `python -m app.cards_build --verify-dir <dir>`
 
 Resumable: each window's answer is appended to raw/<packet>.windows.jsonl, and a
 packet's raw/<packet>.json is written only when all its windows are done.
@@ -19,6 +21,7 @@ import argparse
 import json
 import re
 import time
+from pathlib import Path
 
 from . import config
 from .cards_build import PACKETS_DIR, RAW_DIR
@@ -128,19 +131,31 @@ def _order(stems: list[str]) -> list[str]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0, help="stop after this many packets")
+    ap.add_argument("--only", nargs="+", default=[], help="extract only these packet stems")
+    ap.add_argument("--out", type=Path, default=RAW_DIR,
+                    help="write here instead of raw/ (a sample never touches the live extracts)")
+    ap.add_argument("--budget", type=int, default=0,
+                    help="seconds; start no new window after this (resume by running again)")
     args = ap.parse_args()
+    out_dir: Path = args.out
+    t_run = time.time()
 
     from mlx_lm import generate, load  # noqa: PLC0415
     model, tok = load(config.LOCAL_MLX_MODEL)
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
-    stems = [p.stem for p in PACKETS_DIR.glob("*.txt") if not (RAW_DIR / f"{p.stem}.json").exists()]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stems = [p.stem for p in PACKETS_DIR.glob("*.txt") if not (out_dir / f"{p.stem}.json").exists()]
+    if args.only:
+        missing = [s for s in args.only if not (PACKETS_DIR / f"{s}.txt").exists()]
+        if missing:
+            raise SystemExit(f"no such packet(s): {missing}")
+        stems = [s for s in stems if s in args.only]
     todo = _order(stems)
     print(f"{len(todo)} packet(s) to extract with {config.LOCAL_MLX_MODEL}", flush=True)
     for n, stem in enumerate(todo, start=1):
         if args.limit and n > args.limit:
             break
         head, windows = _windows((PACKETS_DIR / f"{stem}.txt").read_text(encoding="utf-8"))
-        log_path = RAW_DIR / f"{stem}.windows.jsonl"
+        log_path = out_dir / f"{stem}.windows.jsonl"
         done = {}
         if log_path.exists():
             for line in log_path.read_text(encoding="utf-8").splitlines():
@@ -151,6 +166,9 @@ def main() -> None:
             for w, text in enumerate(windows):
                 if w in done:
                     continue
+                if args.budget and time.time() - t_run > args.budget:
+                    print(f"Budget of {args.budget}s reached; run again to resume.", flush=True)
+                    return
                 messages = [{"role": "system", "content": SYSTEM},
                             {"role": "user", "content": head + "\n\n" + INSTRUCTIONS.format(text=text)}]
                 prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
@@ -168,7 +186,7 @@ def main() -> None:
                       f"{sum(len(c.get('items') or []) for c in conds)} items", flush=True)
         payload = {"packet": stem, "document": head, "extractor": config.LOCAL_MLX_MODEL,
                    "conditions": [c for w in sorted(done) for c in done[w] if isinstance(c, dict)]}
-        (RAW_DIR / f"{stem}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        (out_dir / f"{stem}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"DONE {stem}: {len(payload['conditions'])} condition blocks in {time.time() - t0:.0f}s", flush=True)
 
 

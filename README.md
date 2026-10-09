@@ -456,7 +456,7 @@ cd backend && python -m app.ingest --reset
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LOCAL_MLX_MODEL` | `mlx-community/Qwen3-8B-4bit` | local MLX model for both modes. Benchmarked — see Model selection |
+| `LOCAL_MLX_MODEL` | `mlx-community/Qwen3.5-9B-6bit` | local MLX model for both modes. On trial from 2026-10-09 against the `mlx-community/Qwen3-8B-4bit` baseline — see Model selection |
 | `MAX_TOKENS_TRIAGE` | `4000` | generation cap, Mode A |
 | `MAX_TOKENS_INQUIRY` | `32000` | generation cap, Mode B |
 | `EMBEDDING_MODEL` | `abhinand/MedEmbed-large-v0.1` | 1024-dim medical retrieval embedder. **Changing this requires `ingest --reset`** |

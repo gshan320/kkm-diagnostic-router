@@ -1,0 +1,155 @@
+{
+ "baseline": {
+  "items": 202,
+  "kept": 150,
+  "rejected_pct": 25.2,
+  "core_kept": 41,
+  "reasons": {
+   "no match term occurs in the quote": 22,
+   "quote not found verbatim in the cited document": 23,
+   "unknown element": 5,
+   "no match terms": 1
+  }
+ },
+ "sample": {
+  "items": 221,
+  "kept": 177,
+  "rejected_pct": 18.6,
+  "core_kept": 46,
+  "reasons": {
+   "no match term occurs in the quote": 23,
+   "quote not found verbatim in the cited document": 17,
+   "unknown element": 1
+  }
+ },
+ "packets": {
+  "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal": {
+   "baseline": {
+    "items": 56,
+    "kept": 46,
+    "rejected_pct": 17.9
+   },
+   "sample": {
+    "items": 58,
+    "kept": 50,
+    "rejected_pct": 12.1
+   }
+  },
+  "management-of-acute-coronary-syndromes-part2": {
+   "baseline": {
+    "items": 75,
+    "kept": 47,
+    "rejected_pct": 37.3
+   },
+   "sample": {
+    "items": 85,
+    "kept": 61,
+    "rejected_pct": 28.2
+   }
+  },
+  "management-of-dengue-fever-in-children": {
+   "baseline": {
+    "items": 71,
+    "kept": 57,
+    "rejected_pct": 18.3
+   },
+   "sample": {
+    "items": 78,
+    "kept": 66,
+    "rejected_pct": 12.8
+   }
+  }
+ },
+ "core_lost": [
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "treatment",
+   "label": "administer insulin and dextrose",
+   "quote": "*Give 10 U soluble insulin + 50 ml Dextrose 50% (or equivalent strength) through a slow bolus."
+  },
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "treatment",
+   "label": "initiate emergency management",
+   "quote": "All patients presenting to the ED with serum K+ >5.5 mmol/L must undergo an ECG."
+  },
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "monitoring",
+   "label": "monitor serum k+ levels",
+   "quote": "Monitor serum K+ levels as early 2-4 hours after initiating K+-lowering agents and then reassess to determine the frequency of monitoring."
+  },
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "monitoring",
+   "label": "monitor glucose during insulin",
+   "quote": "Monitor glucose levels at regular intervals if the patient is given insulin during the emergency treatment of hyperK+"
+  },
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "monitoring",
+   "label": "monitor after k+ binder",
+   "quote": "Provide a referral letter to the nearest healthcare facility for a repeat serum K+ on completion of the K+ binder."
+  },
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "monitoring",
+   "label": "monitor serum k+ and creatinine",
+   "quote": "MONITORING SERUM CREATININE AND K+ DURING ACEI OR ARB TREATMENT WITH DOSE ADJUSTMENT AND MONITORING OF SIDE EFFECTS."
+  },
+  {
+   "packet": "malaysian-consensus-on-the-management-of-acute-and-persistent-hyperkal",
+   "condition": "hyperkalaemia",
+   "element": "complication",
+   "label": "reduce ED visits and hospitalisations",
+   "quote": "Optimal management should aim to reduce ED visits and unplanned hospitalisations due to hyperK and its associated complications while allowing optimisation of G"
+  },
+  {
+   "packet": "management-of-acute-coronary-syndromes-part2",
+   "condition": "acute coronary syndromes",
+   "element": "treatment",
+   "label": "cardiac rehabilitation",
+   "quote": "Cardiac Rehabilitation All patients with ACS should undergo cardiac rehabilitation which has been shown to reduce mortality and cardiovascular event rate."
+  },
+  {
+   "packet": "management-of-acute-coronary-syndromes-part2",
+   "condition": "acute coronary syndromes",
+   "element": "treatment",
+   "label": "calculate TIMI risk score",
+   "quote": "TIMI RISK SCORE FOR UA/NSTEMI"
+  },
+  {
+   "packet": "management-of-acute-coronary-syndromes-part2",
+   "condition": "acute coronary syndromes",
+   "element": "treatment",
+   "label": "calculate grace prediction score",
+   "quote": "grace prediction score card and nomogram for all cause mortality"
+  },
+  {
+   "packet": "management-of-dengue-fever-in-children",
+   "condition": "Dengue Fever",
+   "element": "definition",
+   "label": "Use dengue rapid combo test",
+   "quote": "Children suspected of dengue infection should be tested with a combination of NS1 Antigen/IgM/IgG rapid test (dengue rapid combo test)."
+  },
+  {
+   "packet": "management-of-dengue-fever-in-children",
+   "condition": "dengue fever",
+   "element": "monitoring",
+   "label": "vital signs and lab tests",
+   "quote": "Daily Blood Urea Serum Electrolytes (BUSE)/Creatinine Liver Function Test (LFT) (including aspartate transaminase (AST)/alanine transaminase (ALT)"
+  }
+ ],
+ "gate": {
+  "rejection_halved": false,
+  "kept_per_packet_not_lower": true,
+  "no_core_item_lost": false
+ },
+ "gate_pass": false
+}

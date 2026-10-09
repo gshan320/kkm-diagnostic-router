@@ -95,11 +95,13 @@ RED_FLAGS_ENABLED = os.getenv("RED_FLAGS_ENABLED", "1") not in ("0", "false", "F
 # ---------------------------------------------------------------------- LLM
 # Local MLX model on Apple Silicon. Weights are pulled from Hugging Face on
 # first use and cached under ~/.cache/huggingface; inference is fully offline.
+# The default matches backend/.env so a missing .env never silently downloads
+# a model that is no longer used (Llama-3.2-3B was deleted 2026-10-09).
 LOCAL_MLX_MODEL = os.getenv(
-    "LOCAL_MLX_MODEL", "mlx-community/Llama-3.2-3B-Instruct-4bit"
+    "LOCAL_MLX_MODEL", "mlx-community/Qwen3.5-9B-6bit"
 )
 # 4000 is ample for a full DiagnosticSchema. The old 16000 bought nothing but
-# wall-clock: a 3B model does not produce 16k tokens of clinical value.
+# wall-clock: no model here produces 16k tokens of clinical value.
 MAX_TOKENS_TRIAGE = int(os.getenv("MAX_TOKENS_TRIAGE", "4000"))
 MAX_TOKENS_INQUIRY = int(os.getenv("MAX_TOKENS_INQUIRY", "32000"))
 

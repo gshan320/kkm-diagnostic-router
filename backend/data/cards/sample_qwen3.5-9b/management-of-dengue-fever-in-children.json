@@ -1,0 +1,1368 @@
+{
+ "packet": "management-of-dengue-fever-in-children",
+ "document": "# DOC Management of Dengue Fever in Children (2020) | CPG_FULL | population: paediatric",
+ "extractor": "mlx-community/Qwen3.5-9B-6bit",
+ "conditions": [
+  {
+   "name": "dengue fever",
+   "aliases": [
+    "dengue infection",
+    "dengue shock"
+   ],
+   "parent": "viral haemorrhagic fever",
+   "population": "paediatric",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "investigation",
+     "label": "test for dengue infection",
+     "terms": [
+      "ns1 antigen",
+      "igm",
+      "igg",
+      "rapid test"
+     ],
+     "when": [
+      "fever",
+      "suspected"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2385",
+     "quote": "Children suspected of dengue infection should be tested with a combination of NS1 Antigen/IgM/IgG rapid test (dengue rapid combo test)."
+    },
+    {
+     "element": "notification",
+     "label": "notify health office",
+     "terms": [
+      "notification",
+      "telephone",
+      "fax"
+     ],
+     "when": [
+      "diagnosis"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2385",
+     "quote": "Notification should be done for all suspected dengue cases from private and public health facilities by telephone/fax/e-notification to the nearest health office within 24 hours of diagnosis."
+    },
+    {
+     "element": "monitoring",
+     "label": "daily clinical and lab monitoring",
+     "terms": [
+      "monitoring",
+      "card",
+      "leaflet"
+     ],
+     "when": [
+      "outpatient",
+      "treated"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2385",
+     "quote": "All children with dengue infection who are treated as outpatient: should have daily clinical and laboratory monitoring until resolution of critical phase should be provided with dengue monitoring card and dengue home care leaflet"
+    },
+    {
+     "element": "treatment",
+     "label": "fluid resuscitation",
+     "terms": [
+      "isotonic",
+      "crystalloid"
+     ],
+     "when": [
+      "shock"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "Isotonic crystalloid solutions should be used in resuscitation and maintenance therapy in children with dengue."
+    },
+    {
+     "element": "treatment",
+     "label": "colloid for persistent shock",
+     "terms": [
+      "colloid",
+      "shock"
+     ],
+     "when": [
+      "persistent shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "Colloid solutions may be used in persistent shock despite resuscitation with crystalloid solutions."
+    },
+    {
+     "element": "monitoring",
+     "label": "frequent reassessment for shock",
+     "terms": [
+      "monitoring",
+      "reassessment",
+      "shock"
+     ],
+     "when": [
+      "shock"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "Close monitoring and frequent reassessment should be done to guide appropriate fluid management of children with dengue shock."
+    },
+    {
+     "element": "admission",
+     "label": "admit to high-dependency unit",
+     "terms": [
+      "admission",
+      "high-dependency",
+      "shock"
+     ],
+     "when": [
+      "prolonged shock",
+      "decompensated shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "Those with prolonged and/or decompensated shock should be admitted to the high-dependency or intensive care unit."
+    },
+    {
+     "element": "treatment",
+     "label": "blood transfusion for bleeding",
+     "terms": [
+      "blood transfusion",
+      "bleeding"
+     ],
+     "when": [
+      "severe bleeding",
+      "life-threatening"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "Blood transfusion should be given in life-threatening conditions and given as soon as severe bleeding is recognised (overt) or suspected (occult) in children with dengue."
+    },
+    {
+     "element": "avoid",
+     "label": "avoid fluid overload in infants",
+     "terms": [
+      "fluid overload",
+      "neonates",
+      "infants"
+     ],
+     "when": [
+      "neonates",
+      "infants"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "It must be given cautiously to avoid fluid overload especially in neonates or infants."
+    },
+    {
+     "element": "admission",
+     "label": "manage in hospital with paediatrics",
+     "terms": [
+      "infants",
+      "hospital",
+      "paediatric services"
+     ],
+     "when": [
+      "infants"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2385",
+     "quote": "Dengue infection in infants should be managed in a hospital with paediatric services."
+    }
+   ]
+  },
+  {
+   "name": "dengue fever in children",
+   "aliases": [
+    "dengue",
+    "severe dengue",
+    "compensated dengue shock",
+    "decompensated dengue shock"
+   ],
+   "parent": "dengue",
+   "population": "paediatric",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "investigation",
+     "label": "send PCR if NS1 negative",
+     "terms": [
+      "PCR",
+      "NS1 Ag",
+      "serology"
+     ],
+     "when": [
+      "suspected severe dengue",
+      "mortality cases"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2392",
+     "quote": "PCR should be sent if NS1 Ag/serology is negative in suspected severe dengue or mortality cases."
+    },
+    {
+     "element": "monitoring",
+     "label": "daily outpatient monitoring",
+     "terms": [
+      "vital signs",
+      "FBC",
+      "platelet count"
+     ],
+     "when": [
+      "outpatient",
+      "suspected dengue"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2393",
+     "quote": "Outpatient daily clinical and laboratory monitoring Daily vital signs monitoring i.e. temperature, pulse rate/volume, BP and CRT Daily assessment of warning signs* Daily FBC monitoring specifically HCT and platelet count"
+    },
+    {
+     "element": "treatment",
+     "label": "IV access and HCT check",
+     "terms": [
+      "IV access",
+      "haematocrit"
+     ],
+     "when": [
+      "warning signs",
+      "not in shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2394",
+     "quote": "Secure intravenous (IV) access Obtain reference haematocrit (HCT)"
+    },
+    {
+     "element": "treatment",
+     "label": "fluid for dehydration",
+     "terms": [
+      "crystalloid",
+      "dehydration"
+     ],
+     "when": [
+      "HCT stable",
+      "rising",
+      "vital signs stable"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2394",
+     "quote": "Adjust fluid to account for dehydration (5 - 7.5% dehydration)"
+    },
+    {
+     "element": "treatment",
+     "label": "fluid for compensated shock",
+     "terms": [
+      "Normal Saline",
+      "Hartmann's solution",
+      "Ringer's Lactate"
+     ],
+     "when": [
+      "compensated dengue shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2395",
+     "quote": "Commence Normal Saline/Hartmann's solution/Ringer's Lactate at 10 - 20 ml/kg over an hour"
+    },
+    {
+     "element": "treatment",
+     "label": "transfuse if HCT low",
+     "terms": [
+      "fresh packed red cells",
+      "fresh whole blood"
+     ],
+     "when": [
+      "HCT low",
+      "occult bleeding"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2395",
+     "quote": "Transfuse fresh packed red cells/fresh whole blood at 10 - 20 ml/kg over 1 hour"
+    },
+    {
+     "element": "treatment",
+     "label": "manage decompensated shock",
+     "terms": [
+      "inotropes",
+      "vasopressors"
+     ],
+     "when": [
+      "decompensated dengue shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2396",
+     "quote": "consider inotropes/vasopressors (adrenaline or noradrenaline)"
+    },
+    {
+     "element": "investigation",
+     "label": "check coagulation profile",
+     "terms": [
+      "coagulation profile"
+     ],
+     "when": [
+      "decompensated shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2396",
+     "quote": "check coagulation profile"
+    },
+    {
+     "element": "treatment",
+     "label": "start IV antibiotics",
+     "terms": [
+      "IV antibiotics"
+     ],
+     "when": [
+      "decompensated shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2396",
+     "quote": "take blood culture and start IV antibiotics (refer to National Antibiotic Guidelines 2019)"
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor intra-abdominal pressure",
+     "terms": [
+      "intra-abdominal pressure"
+     ],
+     "when": [
+      "decompensated shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2396",
+     "quote": "monitoring of intra-abdominal pressure (IAP)"
+    },
+    {
+     "element": "referral",
+     "label": "discuss with specialist",
+     "terms": [
+      "specialist"
+     ],
+     "when": [
+      "ongoing plasma leakage"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2394",
+     "quote": "Discuss case with specialist"
+    }
+   ]
+  },
+  {
+   "name": "dengue fever",
+   "aliases": [
+    "dengue",
+    "dengue infection"
+   ],
+   "parent": "viral haemorrhagic fever",
+   "population": "paediatric",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "investigation",
+     "label": "dengue rapid combo test",
+     "terms": [
+      "ns1 antigen",
+      "igm",
+      "igg",
+      "rapid test"
+     ],
+     "when": [
+      "clinical suspicion"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r2405",
+     "quote": "Recommendation 1 - Children suspected of dengue infection should be tested with a combination of NS1 Antigen/IgM/IgG rapid test (dengue rapid combo test)."
+    },
+    {
+     "element": "investigation",
+     "label": "serotyping for severe cases",
+     "terms": [
+      "serotyping"
+     ],
+     "when": [
+      "severe dengue",
+      "mortality cases"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2405",
+     "quote": "Dengue serotyping should be done for severe dengue or mortality cases in children."
+    },
+    {
+     "element": "investigation",
+     "label": "post-mortem tissue sampling",
+     "terms": [
+      "viral isolation",
+      "pcr",
+      "liver",
+      "spleen"
+     ],
+     "when": [
+      "post-mortem cases"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2407",
+     "quote": "Tissue samples of suspected dengue infection from post-mortem cases should be sent for viral isolation and polymerase chain reaction test."
+    },
+    {
+     "element": "monitoring",
+     "label": "haemodynamic assessment",
+     "terms": [
+      "hct",
+      "thrombocytopenia"
+     ],
+     "when": [
+      "plasma leakage"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2400",
+     "quote": "the initiation of plasma leakage is signalled by an elevated hct and rapid onset of thrombocytopenia or warning signs."
+    },
+    {
+     "element": "monitoring",
+     "label": "recovery phase signs",
+     "terms": [
+      "respiratory distress",
+      "bradycardia"
+     ],
+     "when": [
+      "recovery phase"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2403",
+     "quote": "In recovery phase, important signs to be considered are: general condition improves HCT may decrease due to dilutional effect which does not warrant further action new onset respiratory distress due to fluid overload During recovery phase, cardiac manifestations may include bradycardia and"
+    }
+   ]
+  },
+  {
+   "name": "dengue fever",
+   "aliases": [
+    "dengue"
+   ],
+   "parent": "viral haemorrhagic fever",
+   "population": "paediatric",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "avoid",
+     "label": "avoid aspirin and ibuprofen",
+     "terms": [
+      "aspirin",
+      "ibuprofen",
+      "NSAIDs"
+     ],
+     "when": [
+      "fever"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2411",
+     "quote": "Do not prescribe acetylsalicylic acid (aspirin), ibuprofen or other non-steroidal anti-inflammatory agents (NSAIDs) or intramuscular injections, as these aggravate gastritis or bleeding."
+    },
+    {
+     "element": "monitoring",
+     "label": "daily vital signs and FBC",
+     "terms": [
+      "vital signs",
+      "FBC",
+      "platelet"
+     ],
+     "when": [
+      "outpatient"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2411",
+     "quote": "daily vital signs monitoring i.e. daily FBC monitoring specifically HCT and platelet count."
+    },
+    {
+     "element": "admission",
+     "label": "admit if outpatient monitoring difficult",
+     "terms": [
+      "admission",
+      "social factors"
+     ],
+     "when": [
+      "social factors"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2412",
+     "quote": "Admission may be considered based on social factors e.g. difficulty for outpatient monitoring."
+    },
+    {
+     "element": "monitoring",
+     "label": "inpatient monitoring chart",
+     "terms": [
+      "monitoring chart",
+      "Inpatient Dengue"
+     ],
+     "when": [
+      "inpatient"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2412",
+     "quote": "Documentation of the findings from the monitoring should be done using the Inpatient Dengue Monitoring Chart (refer to Appendix 6)."
+    }
+   ]
+  },
+  {
+   "name": "dengue fever",
+   "aliases": [
+    "dengue",
+    "severe dengue"
+   ],
+   "parent": "viral haemorrhagic fever",
+   "population": "paediatric",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "treatment",
+     "label": "fluid resuscitation",
+     "terms": [
+      "isotonic crystalloid",
+      "10-20 ml/kg"
+     ],
+     "when": [
+      "shock",
+      "critical phase"
+     ],
+     "unless": [
+      "colloids",
+      "glucose"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2414",
+     "quote": "Fluid resuscitation of 10 - 20 ml/kg fluid boluses are administered for a limited period of time under close supervision."
+    },
+    {
+     "element": "treatment",
+     "label": "fluid choice",
+     "terms": [
+      "isotonic crystalloid"
+     ],
+     "when": [
+      "resuscitation",
+      "maintenance"
+     ],
+     "unless": [
+      "colloids",
+      "glucose"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2416",
+     "quote": "isotonic crystalloid solutions should be used in resuscitation and maintenance therapy in children with dengue."
+    },
+    {
+     "element": "referral",
+     "label": "icu referral",
+     "terms": [
+      "severe organ impairment"
+     ],
+     "when": [
+      "life-threatening situation"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2415",
+     "quote": "Dengue patients should be referred to paediatric intensive care units/high dependency unit in the event of life-threatening situation characterised by one or a combination of the following: severe organ impairment"
+    },
+    {
+     "element": "investigation",
+     "label": "blood sampling",
+     "terms": [
+      "blood sample",
+      "cross-matched"
+     ],
+     "when": [
+      "shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2415",
+     "quote": "All patients in shock should have their blood sample taken and cross-matched carried out."
+    },
+    {
+     "element": "monitoring",
+     "label": "haemodynamic monitoring",
+     "terms": [
+      "haemodynamic state"
+     ],
+     "when": [
+      "critical phase"
+     ],
+     "unless": [
+      "hct alone"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2415",
+     "quote": "Haemodynamic state should be used as a main driver of IV fluid therapy and not HCT alone."
+    }
+   ]
+  },
+  {
+   "name": "dengue shock",
+   "aliases": [
+    "decompensated shock",
+    "hypotensive shock"
+   ],
+   "parent": "dengue fever",
+   "population": "paediatric",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "treatment",
+     "label": "fluid resuscitation bolus",
+     "terms": [
+      "crystalloid",
+      "bolus",
+      "ml/kg"
+     ],
+     "when": [
+      "shock",
+      "decompensated shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2417",
+     "quote": "Initiate IV fluid resuscitation with crystalloid solution at 20 ml/kg as a bolus over 15 - 30 minutes for quick shock reversal."
+    },
+    {
+     "element": "treatment",
+     "label": "colloid consideration",
+     "terms": [
+      "colloid",
+      "BP"
+     ],
+     "when": [
+      "urgent BP restoration"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2417",
+     "quote": "Colloid solution may be considered if the BP has to be restored urgently."
+    },
+    {
+     "element": "monitoring",
+     "label": "vital signs and urine",
+     "terms": [
+      "vital signs",
+      "urine output",
+      "catheter"
+     ],
+     "when": [
+      "decompensated shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2417",
+     "quote": "Monitor vital signs closely and urine output hourly with an indwelling catheter."
+    },
+    {
+     "element": "admission",
+     "label": "high-dependency or ICU",
+     "terms": [
+      "high-dependency",
+      "intensive care"
+     ],
+     "when": [
+      "prolonged shock",
+      "decompensated shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2417",
+     "quote": "Children with decompensated shock should be admitted to the high-dependency or intensive care area and managed by senior staffs."
+    },
+    {
+     "element": "monitoring",
+     "label": "continuous ECG and pulse ox",
+     "terms": [
+      "ECG",
+      "pulse oximetry"
+     ],
+     "when": [
+      "unstable patients",
+      "shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2419",
+     "quote": "continuous electrocardiogram (ECG) and pulse oximetry monitoring is advisable in unstable patients"
+    },
+    {
+     "element": "monitoring",
+     "label": "continuous ECG and pulse ox",
+     "terms": [
+      "ECG",
+      "pulse oximetry"
+     ],
+     "when": [
+      "shock",
+      "local setting"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "In local setting, children with shock should at least have continuous ECG and pulse oximetry monitoring."
+    },
+    {
+     "element": "treatment",
+     "label": "infusion pump administration",
+     "terms": [
+      "infusion pumps",
+      "syringe pumps"
+     ],
+     "when": [
+      "shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "IV fluid should be administered using infusion/syringe pumps."
+    },
+    {
+     "element": "monitoring",
+     "label": "fluid balance and urine",
+     "terms": [
+      "fluid balance",
+      "urine output",
+      "catheter"
+     ],
+     "when": [
+      "shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "A detailed fluid balance of all inputs and outputs should be maintained. Urine output should be checked regularly (each hour until the patient is out of shock, then every 1 - 2 hours). A continuous bladder catheter is essential in close monitoring of urine output."
+    },
+    {
+     "element": "monitoring",
+     "label": "urine output target",
+     "terms": [
+      "urine output",
+      "ml/kg"
+     ],
+     "when": [
+      "shock"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "An acceptable urine output would be at least 0.5 - 1 ml/kg/hour."
+    },
+    {
+     "element": "monitoring",
+     "label": "bedside ultrasonography",
+     "terms": [
+      "ultrasonography",
+      "pleural effusion",
+      "ascites"
+     ],
+     "when": [
+      "available"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "Monitoring with bedside ultrasonography may be used if available."
+    },
+    {
+     "element": "monitoring",
+     "label": "respiratory support assessment",
+     "terms": [
+      "breathing",
+      "respiratory support"
+     ],
+     "when": [
+      "severe dengue"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "More importantly, monitor their effects on breathing and assess the need of respiratory support."
+    },
+    {
+     "element": "investigation",
+     "label": "blood gas analysis",
+     "terms": [
+      "HCT",
+      "lactate",
+      "acidosis"
+     ],
+     "when": [
+      "severe dengue",
+      "blood gas machine available"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "If blood gas machine is available, HCT, lactate and acidosis level should be repeatedly analysed using capillary or venous blood to monitor changes in the circulation."
+    },
+    {
+     "element": "investigation",
+     "label": "HCT monitoring",
+     "terms": [
+      "HCT",
+      "fluid boluses"
+     ],
+     "when": [
+      "severe dengue"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "HCT should be monitored before and after fluid boluses until stable, then 4 - 6 hourly."
+    },
+    {
+     "element": "investigation",
+     "label": "arterial line insertion",
+     "terms": [
+      "arterial line",
+      "critical care"
+     ],
+     "when": [
+      "severe dengue"
+     ],
+     "unless": [
+      "non-critical care setting"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "If arterial line insertion is attempted, it should be done in critical care setting."
+    },
+    {
+     "element": "investigation",
+     "label": "blood glucose",
+     "terms": [
+      "blood glucose"
+     ],
+     "when": [
+      "severe dengue"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "blood glucose (before fluid resuscitation and repeat as indicated)"
+    },
+    {
+     "element": "investigation",
+     "label": "renal liver coagulation",
+     "terms": [
+      "renal",
+      "liver",
+      "coagulation profiles"
+     ],
+     "when": [
+      "severe dengue"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2418",
+     "quote": "renal, liver and coagulation profiles) before resuscitation and as indicated"
+    },
+    {
+     "element": "monitoring",
+     "label": "HCT pre and post fluid",
+     "terms": [
+      "HCT",
+      "fluid resuscitation"
+     ],
+     "when": [
+      "fluid therapy"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2419",
+     "quote": "It is important to note that during fluid therapy, HCT level should be taken pre- and post-fluid resuscitation or when there are changes in the fluid infusion rate."
+    },
+    {
+     "element": "monitoring",
+     "label": "HCT recovery phase",
+     "terms": [
+      "HCT",
+      "recovery phase"
+     ],
+     "when": [
+      "recovery phase"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2419",
+     "quote": "Continue to monitor closely and usually the HCT will start to fall within the next 24 - 48 hours as plasma leakage stops."
+    },
+    {
+     "element": "treatment",
+     "label": "urgent transfusion",
+     "terms": [
+      "transfusion",
+      "packed red cells",
+      "whole blood"
+     ],
+     "when": [
+      "decrease HCT",
+      "signs of shock"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2419",
+     "quote": "A decrease in HCT with signs of shock may indicate major occult haemorrhage and urgent transfusion with fresh packed red cells/ fresh whole blood is needed."
+    },
+    {
+     "element": "treatment",
+     "label": "discontinue IV fluids",
+     "terms": [
+      "IV fluids",
+      "pulmonary oedema"
+     ],
+     "when": [
+      "recovery phase"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2419",
+     "quote": "This signifies the start of recovery phase and IV fluids must be discontinued immediately to avoid pulmonary oedema."
+    }
+   ]
+  },
+  {
+   "name": "hyperglycaemia",
+   "aliases": [],
+   "parent": "dengue",
+   "population": "paediatric",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "treatment",
+     "label": "fluid resuscitation",
+     "terms": [
+      "isotonic",
+      "fluids"
+     ],
+     "when": [
+      "hyperglycaemia"
+     ],
+     "unless": [
+      "shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2420",
+     "quote": "most cases of hyperglycaemia will resolve with appropriate (isotonic, non-glucose) and adequate fluid resuscitation"
+    },
+    {
+     "element": "treatment",
+     "label": "insulin therapy",
+     "terms": [
+      "insulin"
+     ],
+     "when": [
+      "hyperglycaemia persists"
+     ],
+     "unless": [
+      "shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2420",
+     "quote": "if hyperglycaemia persists, undiagnosed diabetes mellitus or impaired glucose tolerance should be considered and IV insulin therapy initiated"
+    },
+    {
+     "element": "avoid",
+     "label": "avoid subcutaneous insulin",
+     "terms": [
+      "insulin"
+     ],
+     "when": [
+      "shock"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2420",
+     "quote": "Subcutaneous insulin should be avoided in shock state as absorption is unreliable"
+    },
+    {
+     "element": "monitoring",
+     "label": "glucose monitoring",
+     "terms": [
+      "glucose"
+     ],
+     "when": [
+      "hyperglycaemia"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2420",
+     "quote": "Frequent glucose monitoring should be carried out and euglycemia maintained with glucose-isotonic solution"
+    },
+    {
+     "element": "treatment",
+     "label": "dextrose bolus",
+     "terms": [
+      "dextrose"
+     ],
+     "when": [
+      "hypoglycaemia"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "ed",
+     "ref": "r2420",
+     "quote": "should be treated as an emergency with a bolus of 2 ml/kg of dextrose 10%"
+    },
+    {
+     "element": "treatment",
+     "label": "maintenance fluids",
+     "terms": [
+      "dextrose"
+     ],
+     "when": [
+      "hypoglycaemia"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2420",
+     "quote": "euglycemia maintained with glucose-isotonic solution [NS dextrose 5% running at maintenance rate according to Holliday Segar formula"
+    },
+    {
+     "element": "monitoring",
+     "label": "blood glucose monitoring",
+     "terms": [
+      "glucose"
+     ],
+     "when": [
+      "critical phase"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2420",
+     "quote": "If oral intake is still inadequate, blood glucose should be monitored frequently during the critical and recovery phase."
+    }
+   ]
+  },
+  {
+   "name": "dengue fever",
+   "aliases": [
+    "dengue infection",
+    "dengue shock"
+   ],
+   "parent": "viral haemorrhagic fever",
+   "population": "paediatric",
+   "acuity": "emergency",
+   "items": [
+    {
+     "element": "admission",
+     "label": "refer infant to hospital",
+     "terms": [
+      "infant",
+      "hospital"
+     ],
+     "when": [
+      "infant"
+     ],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2429",
+     "quote": "Infants with dengue infection should be referred for in-hospital management."
+    },
+    {
+     "element": "treatment",
+     "label": "transfuse blood for bleeding",
+     "terms": [
+      "blood transfusion",
+      "bleeding"
+     ],
+     "when": [
+      "severe bleeding"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2427",
+     "quote": "Blood transfusion should be given in life-threatening condition and given as soon as severe bleeding is recognised (overt) or suspected (occult) in children with dengue."
+    },
+    {
+     "element": "treatment",
+     "label": "transfuse blood for shock",
+     "terms": [
+      "blood transfusion",
+      "shock"
+     ],
+     "when": [
+      "shock"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2427",
+     "quote": "Blood transfusion should be given in life-threatening condition and given as soon as severe bleeding is recognised (overt) or suspected (occult) in children with dengue."
+    },
+    {
+     "element": "treatment",
+     "label": "transfuse blood for haemolysis",
+     "terms": [
+      "packed red cells",
+      "haemolysis"
+     ],
+     "when": [
+      "haemolysis"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2429",
+     "quote": "Fresh packed red cells or fresh whole blood should be given if significant haemolysis is suspected."
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor for fluid overload",
+     "terms": [
+      "fluid overload"
+     ],
+     "when": [
+      "recovery phase"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2427",
+     "quote": "The patient should be monitored carefully to avoid fluid overload."
+    },
+    {
+     "element": "avoid",
+     "label": "avoid unnecessary transfusion",
+     "terms": [
+      "transfusion"
+     ],
+     "when": [
+      "neonates"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2426",
+     "quote": "Do not wait for HCT level to drop too low before making the decision."
+    },
+    {
+     "element": "treatment",
+     "label": "manage hyperkalaemia",
+     "terms": [
+      "allopurinol",
+      "hyperkalaemia"
+     ],
+     "when": [
+      "RRT unavailable"
+     ],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2426",
+     "quote": "When RRT is not available or cannot be carried out yet, the succeeding hyperuricaemia, hyperkalaemia and hyperphosphataemia should be managed with allopurinol, potassium binders (e.g."
+    },
+    {
+     "element": "discharge",
+     "label": "discharge if criteria met",
+     "terms": [
+      "discharge criteria"
+     ],
+     "when": [
+      "stable"
+     ],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2430",
+     "quote": "Patients who have been monitored for dengue may be discharged if they fulfil the following clinical and/or laboratory criteria as shown in Table 7."
+    }
+   ]
+  },
+  {
+   "name": "dengue fever",
+   "aliases": [
+    "dengue",
+    "dengue infection"
+   ],
+   "parent": "viral haemorrhagic fever",
+   "population": "paediatric",
+   "acuity": "urgent",
+   "items": [
+    {
+     "element": "avoid",
+     "label": "avoid NSAIDs and steroids",
+     "terms": [
+      "NSAIDs",
+      "steroids"
+     ],
+     "when": [
+      "fever"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "outpatient",
+     "ref": "r2441",
+     "quote": "Do not take medicine like non-steroidal anti-inflammatory drugs e.g. Steroids should be avoided."
+    },
+    {
+     "element": "admission",
+     "label": "admit if warning signs present",
+     "terms": [
+      "warning signs"
+     ],
+     "when": [
+      "warning signs"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2436",
+     "quote": "- presence of warning signs"
+    },
+    {
+     "element": "referral",
+     "label": "refer doctor for assessment",
+     "terms": [
+      "doctor"
+     ],
+     "when": [
+      "warning signs"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r2436",
+     "quote": "Refer doctor for assessment pre-admission"
+    },
+    {
+     "element": "referral",
+     "label": "refer immediately for resuscitation",
+     "terms": [
+      "resuscitation"
+     ],
+     "when": [
+      "shock"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "ed",
+     "ref": "r2436",
+     "quote": "Refer doctor immediately for resuscitation"
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor danger signs closely",
+     "terms": [
+      "danger signs"
+     ],
+     "when": [
+      "fever"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "outpatient",
+     "ref": "r2438",
+     "quote": "If any of the following are observed, please go immediately to the nearest healthcare facilities for further management:"
+    },
+    {
+     "element": "monitoring",
+     "label": "monitor vital signs and labs",
+     "terms": [
+      "haematocrit",
+      "platelet"
+     ],
+     "when": [
+      "warning signs"
+     ],
+     "unless": [],
+     "core": true,
+     "setting": "inpatient",
+     "ref": "r2436",
+     "quote": "Laboratory: haematocrit (HCT) above 40% and platelet count <100 x 103/µL"
+    },
+    {
+     "element": "treatment",
+     "label": "give paracetamol for fever",
+     "terms": [
+      "paracetamol"
+     ],
+     "when": [
+      "fever"
+     ],
+     "unless": [
+      "NSAIDs"
+     ],
+     "core": true,
+     "setting": "outpatient",
+     "ref": "r2438",
+     "quote": "Last dose paracetamol"
+    },
+    {
+     "element": "complication",
+     "label": "risk of DIC with NSAIDs",
+     "terms": [
+      "NSAIDs"
+     ],
+     "when": [
+      "fever"
+     ],
+     "unless": [],
+     "core": false,
+     "setting": "inpatient",
+     "ref": "r2436",
+     "quote": "disseminated intravascular coagulation *may occur in the absence of shock if the child is given NSAIDs, acetylsalicylic acid or corticosteroids"
+    }
+   ]
+  }
+ ]
+}
