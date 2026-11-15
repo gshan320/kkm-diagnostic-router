@@ -17,5 +17,7 @@ pymupdf>=1.28.0
 requests>=2.32.0
 beautifulsoup4>=4.13.0
 
-# Local LLM via Apple Silicon MLX
-mlx-lm>=0.16.0
+# Local LLM via Apple Silicon MLX. Qwen3.5 needs mlx-lm >= 0.30.7; 0.32.x adds
+# its parallel head. Tested 2026-11-15 with mlx 0.32.4 + mlx-lm 0.32.2.
+mlx>=0.32.4
+mlx-lm>=0.32.2

@@ -177,6 +177,30 @@ ALLOWED_ORIGINS = [
     if o.strip()
 ]
 
+
+def _own_lan_origin() -> str | None:
+    """http://<this Mac's LAN IPv4>:3000, the "Network" URL `next dev` prints.
+
+    A browser on this machine opened at that address sends it as the Origin, so
+    it must be allowed too. A UDP connect sends no packets; it only asks the OS
+    which local address it would route from. The API itself still listens on
+    127.0.0.1 only, so this opens nothing to other machines.
+    """
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+    except OSError:
+        return None
+    return None if ip.startswith("127.") else f"http://{ip}:3000"
+
+
+_lan = _own_lan_origin()
+if _lan and _lan not in ALLOWED_ORIGINS:
+    ALLOWED_ORIGINS.append(_lan)
+
 # ------------------------------------------------------- audit + GPU queue
 # Every report is appended to a local SQLite store (see audit.py). The rows hold
 # the intake as typed - patient data in real use - so the file lives under
