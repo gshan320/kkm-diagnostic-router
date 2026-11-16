@@ -115,10 +115,13 @@ check("stemmed state words match ('hypotensive' meets 'hypotension')", K.state_h
 pi = ACS.of("treatment")[2]
 check("a stable-patients sentence never applies to a shocked patient (G4)",
       K.applies(pi, stable) and not K.applies(pi, shock))
-answer = "Aspirin 300 mg. ECG. Troponin."
+answer = "Aspirin 300 mg. ECG. Troponin, repeat at 3 hours."
 gaps = K.gaps([ACS], answer, shock, 58)
 check("gaps are the core ED items not in the answer", [g.label for g in gaps] == ["Fluid bolus in RV infarct"],
       str([g.label for g in gaps]))
+# 2026-11-16 round 4: one troponin does not answer "Serial troponin".
+check("a timed item needs its repetition, not just its test",
+      "Serial troponin" in [g.label for g in K.gaps([ACS], "Aspirin 300 mg. ECG. Troponin.", shock, 58)])
 check("a term must appear as a word ('ck' is not 'ckd')",
       not K.present(item("investigation", "CK", ["ck"], "CK."), "known CKD")
       and K.present(item("investigation", "CK", ["ck"], "CK."), "serum CK"))

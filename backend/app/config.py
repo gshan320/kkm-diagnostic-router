@@ -168,6 +168,27 @@ ADJUNCT_DOC_TYPES = [
     DOC_TYPE_POLICY,
 ]
 
+# Books that cover many conditions, one per chapter (lower-case fragments of
+# the filename or title). A passage from one of them is judged by the CHAPTER
+# it was printed in (sections.py, topic.py), never by the book's title: on
+# 2026-11-15 the Paediatric Protocols' nephrotic-syndrome albumin bolus was
+# given to a child in dengue shock because the book as a whole is "general".
+COMPENDIUM_MARKS = (
+    "paediatric protocols", "perinatal care manual", "icu management protocols",
+    "standard practice guidelines for assistant medical officer", "antidotes quick guide",
+    "pain management in emergency", "national antimicrobial guideline",
+)
+# Topic check on cited passages (topic.py). 0 disables it.
+SOURCE_TOPIC_CHECK = os.getenv("SOURCE_TOPIC_CHECK", "1") != "0"
+# MTS 2022 complaints-list rows applied as triage discriminators
+# (mts_complaints.py). 0 disables them.
+MTS_COMPLAINT_ROWS = os.getenv("MTS_COMPLAINT_ROWS", "1") != "0"
+# Investigations the quoted gap pass may add (QUOTED_GAP_MAX caps actions).
+QUOTED_GAP_TESTS_MAX = int(os.getenv("QUOTED_GAP_TESTS_MAX", "3"))
+# How many condition-card "avoid" sentences a report quotes (medicine and
+# procedure cautions first).
+CARD_CAUTIONS_MAX = int(os.getenv("CARD_CAUTIONS_MAX", "4"))
+
 # CORS origins for the Next.js dev server
 ALLOWED_ORIGINS = [
     o.strip()
@@ -257,6 +278,12 @@ WARMUP = os.getenv("WARMUP", "1") == "1"
 # A4.4: the model no longer writes what code derives exactly - vital-sign rows
 # (MTS table), prescriber categories (FUKKM record). 0 restores the old template.
 OUTPUT_DIET = os.getenv("OUTPUT_DIET", "1") == "1"
+# Plan 4.8 (2026-11-16): the triage answer is started for the model as one line
+# of JSON ('{"mts_triage_level": '), and the prompt asks for no indentation. The
+# four dengue reports of 2026-11-15/16 crept from 118 to 130 s, all of it in
+# writing (1,044 -> 1,178 tokens at a steady ~14.6 tok/s); the same answer
+# re-encoded measures ~1,200 tokens indented and ~950 compact. 0 turns it off.
+JSON_PREFILL = os.getenv("JSON_PREFILL", "1") == "1"
 # A4.2: share of an item's (rarity-weighted) terms one cited sentence must hold.
 CITATION_SUPPORT_MIN = float(os.getenv("CITATION_SUPPORT_MIN", "0.3"))
 FORCED_SECONDARY_PASSAGES = int(os.getenv("FORCED_SECONDARY_PASSAGES", "2"))
@@ -271,5 +298,8 @@ CARDS = os.getenv("CARDS", "1") not in ("0", "false", "False")
 # chunks holding its core first-hours items, so management for the diagnosis is
 # in the prompt even when the complaint's wording retrieved something else.
 CARD_PASSAGES = int(os.getenv("CARD_PASSAGES", "3"))
-# F5: at most this many checklist gaps are filled from source per report.
-QUOTED_GAP_MAX = int(os.getenv("QUOTED_GAP_MAX", "3"))
+# F5: at most this many checklist gaps are filled from source per report (actions;
+# tests have QUOTED_GAP_TESTS_MAX). 4 since 2026-11-16: a shock algorithm's first
+# hour runs to ~8 steps and the model writes ~4; with 3, the post-bolus
+# reassessment and "early fresh blood if HCT low" competed for the last slot.
+QUOTED_GAP_MAX = int(os.getenv("QUOTED_GAP_MAX", "4"))

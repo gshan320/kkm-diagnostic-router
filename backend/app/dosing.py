@@ -172,6 +172,7 @@ _ADULT_MARK = re.compile(r"\b(adults?)\b\s*:?", re.IGNORECASE)
 _CHILD_MARK = re.compile(
     r"\b(child(?:ren)?|paediatric|pediatric|infants?|neonates?|newborns?)\b\s*:?",
     re.IGNORECASE)
+_BOTH_MARK = re.compile(r"\badults?\s*(?:&|and)\s*child(?:ren)?\b\s*:?", re.IGNORECASE)
 
 
 def segment_for_cohort(text: str, paediatric: bool) -> tuple[str, bool]:
@@ -182,9 +183,19 @@ def segment_for_cohort(text: str, paediatric: bool) -> tuple[str, bool]:
     must NOT treat a match as verification."""
     if not text:
         return "", False
+    # "ADULT & CHILDREN more than 12 years old: 500mg - 1g" is ONE heading
+    # for both cohorts (FUKKM paracetamol suppositories); read as a child
+    # heading it left every adult without an applicable dose. The age ladder
+    # (segment_for_age) then decides which children it covers.
+    both = [(m.start(), m.end()) for m in _BOTH_MARK.finditer(text)]
+
+    def in_both(pos: int) -> bool:
+        return any(s <= pos < e for s, e in both)
+
     marks = sorted(
-        [(m.start(), "child") for m in _CHILD_MARK.finditer(text)]
-        + [(m.start(), "adult") for m in _ADULT_MARK.finditer(text)]
+        [(s, "both") for s, _ in both]
+        + [(m.start(), "child") for m in _CHILD_MARK.finditer(text) if not in_both(m.start())]
+        + [(m.start(), "adult") for m in _ADULT_MARK.finditer(text) if not in_both(m.start())]
     )
     # A cohort word only starts a section if that section actually states a
     # dose. "Use in children under 16 years old is not recommended" is a
@@ -202,12 +213,209 @@ def segment_for_cohort(text: str, paediatric: bool) -> tuple[str, bool]:
     # to everyone ("150mg to be taken daily. Use in children ... ").
     prefix = text[: sections[0][0]]
     want = "child" if paediatric else "adult"
-    picked = [text[a:b] for a, b, kind in sections if kind == want]
+    picked = [text[a:b] for a, b, kind in sections if kind in (want, "both")]
     body = " ".join([prefix] + picked).strip()
     if picked or parse(prefix):
         return body, bool(picked)
     # Only the other cohort is described, and no general dose precedes it.
     return "", True
+
+
+# ----------------------------------------------------------------- age bands
+# A children's dose field is usually a ladder of age bands: FUKKM 1207
+# paracetamol syrup reads "CHILD: up to 1 year: 60 - 120 mg. 1 - 5 years: 120 -
+# 240 mg. 6 - 12 years: 240 - 480 mg per dose". Until 2026-11-15 the whole
+# CHILD section was one pool, so 240 - 480 mg "verified" for a 2-year-old.
+def _age_unit(name: str) -> str:
+    return rf"(?P<{name}>months?|mths?|years?|yrs?|y\b)"
+
+
+_BAND = re.compile(
+    rf"(?P<range>(?P<a>\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(?P<b>\d+(?:\.\d+)?)\s*{_age_unit('ru')})"
+    rf"|(?P<upto>(?:up to|under|below|less than|<)\s*(?P<u>\d+(?:\.\d+)?)\s*{_age_unit('uu')})"
+    rf"|(?P<over>(?:more than|over|above|older than|>)\s*(?P<o>\d+(?:\.\d+)?)\s*{_age_unit('ou')})",
+    re.IGNORECASE)
+
+
+def _years(value: float, unit: str) -> float:
+    return value / 12.0 if unit.lower().startswith("m") else value
+
+
+def age_bands(text: str) -> list[tuple[float, float, int, int]]:
+    """(from years, to years, start, end) for every age band that opens a dose
+    - a band counts only when the text after it, up to the next band, states a
+    dose. Integer year bands are read inclusively ("1 - 5 years" covers a child
+    of 5 years 11 months)."""
+    found = []
+    for m in _BAND.finditer(text or ""):
+        if m.group("range"):
+            unit = m.group("ru")
+            lo, hi = _years(float(m.group("a")), unit), _years(float(m.group("b")), unit)
+            hi = hi + (1.0 if unit.lower().startswith("y") else 1.0 / 12.0)
+        elif m.group("upto"):
+            unit = m.group("uu")
+            lo, hi = 0.0, _years(float(m.group("u")), unit)
+        else:
+            unit = m.group("ou")
+            lo, hi = _years(float(m.group("o")), unit), 200.0
+        found.append((lo, hi, m.start(), m.end()))
+    out = []
+    for i, (lo, hi, s, e) in enumerate(found):
+        stop = found[i + 1][2] if i + 1 < len(found) else len(text)
+        if parse(text[e:stop]):
+            out.append((lo, hi, s, stop))
+    return out
+
+
+def segment_for_age(text: str, age: float | None) -> tuple[str, bool]:
+    """The part of a dose text for a patient of this age. Second value: an age
+    ladder was found (so an empty first value means "no band fits")."""
+    if age is None or not text:
+        return text, False
+    bands = age_bands(text)
+    if len(bands) < 2:
+        return text, False
+    prefix = text[: bands[0][2]]
+    fit = [text[s:e] for lo, hi, s, e in bands if lo <= age < hi]
+    if fit:
+        return " ".join([prefix] + fit).strip(), True
+    return "", True
+
+
+# ----------------------------------------------------------------- frequency
+_PER_DAY_WORDS = [
+    (re.compile(r"\b(?:q\.?i\.?d|q\.?d\.?s|four times (?:a|per|daily|in)|6[- ]?hourly)\b", re.I), 4.0),
+    (re.compile(r"\b(?:t\.?d\.?s|t\.?i\.?d|thrice|three times (?:a|per|daily|in)|8[- ]?hourly)\b", re.I), 3.0),
+    (re.compile(r"\b(?:b\.?d|b\.?i\.?d|twice (?:a |per )?daily|twice a day|two times (?:a|per)|12[- ]?hourly)\b",
+                re.I), 2.0),
+    (re.compile(r"\b(?:o\.?d|once (?:a |per )?daily|once a day|q\.?d|daily|nocte|o\.?n\.?|24[- ]?hourly)\b", re.I), 1.0),
+]
+_EVERY_RANGE = re.compile(r"every\s*(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\b", re.I)
+_EVERY = re.compile(r"every\s*(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours?)\b|(\d+(?:\.\d+)?)\s*[- ]?hourly\b|"
+                    r"\bq\s*(\d+(?:\.\d+)?)\s*h\b", re.I)
+_TIMES = re.compile(r"(\d+)\s*(?:(?:-|–|to)\s*(\d+)\s*)?(?:times|doses)\s*(?:a|per|in|/|daily)\s*"
+                    r"(?:day|24\s*h(?:ours?|rs?)?|daily)?", re.I)
+_CAP = re.compile(r"(?:not more than|no more than|maximum(?: of)?|max\.?|up to|not exceeding)\s*"
+                  r"(\d+)\s*(?:(?:-|–|to)\s*(\d+)\s*)?(?:times|doses)", re.I)
+
+
+def per_day(text: str) -> tuple[float, float] | None:
+    """(fewest, most) administrations in 24 hours a frequency allows, or None.
+    "every 4 - 6 hours" -> (4, 6); "BD" -> (2, 2); "3 - 4 times a day" -> (3, 4)."""
+    t = text or ""
+    m = _EVERY_RANGE.search(t)
+    if m:
+        a, b = float(m.group(1)), float(m.group(2))
+        return 24.0 / max(a, b), 24.0 / min(a, b)
+    m = _EVERY.search(t)
+    if m:
+        n = float(m.group(1) or m.group(2) or m.group(3))
+        if n > 0:
+            return 24.0 / n, 24.0 / n
+    for m in _TIMES.finditer(t):
+        if _CAP.search(t[max(0, m.start() - 25):m.end()]):
+            continue  # a ceiling, read by cap()
+        a = float(m.group(1))
+        b = float(m.group(2)) if m.group(2) else a
+        return a, b
+    for rx, n in _PER_DAY_WORDS:
+        if rx.search(t):
+            return n, n
+    return None
+
+
+def cap(text: str) -> float | None:
+    """The most administrations in 24 hours a source allows ("Maximum of 4
+    doses in 24 hours", "NOT MORE than 3-4 times in 24 hours" -> 4)."""
+    caps = []
+    for m in _CAP.finditer(text or ""):
+        caps.append(float(m.group(2) or m.group(1)))
+    return min(caps) if caps else None
+
+
+EXCEEDS_GUIDELINE = "EXCEEDS_GUIDELINE_DOSE"
+
+
+def above(model_dose: str, source_text: str, weight_kg: float | None, paediatric: bool,
+          age: float | None = None, margin: float = 0.10) -> str:
+    """A description of how the stated dose goes ABOVE what the source text
+    gives, or "" - comparable quantities only, after cohort and age-band
+    segmentation. Used for a guideline's condition-specific dose, which
+    outranks the formulary's general range for this condition."""
+    text, specific = segment_for_cohort(source_text, paediatric)
+    if specific and not text.strip():
+        return ""
+    if paediatric:
+        text, laddered = segment_for_age(text, age)
+        if laddered and not text:
+            return ""
+    src = [q for q in parse(text) if not q.is_max]
+    stated = [q for q in parse(model_dose) if not q.is_max]
+    for want in stated:
+        w = want.absolute(weight_kg)
+        if w is None:
+            continue
+        highs = [h.high for h in (q.absolute(weight_kg) for q in src) if h is not None and h.kind == w.kind]
+        if not highs:
+            continue
+        ceiling = max(highs)
+        if w.high > ceiling * (1 + margin):
+            per_kg = (f" ({w.high / weight_kg:.0f} {_unit_word(w.kind)}/kg)" if weight_kg else "")
+            return (f"{want.text}{per_kg} is above the {ceiling:g} {_unit_word(w.kind)}"
+                    + (f" this source gives for {weight_kg:g} kg" if weight_kg and any(q.per_kg for q in src) else
+                       " this source gives"))
+    return ""
+
+
+def _unit_word(kind: str) -> str:
+    return {"mass": "mg", "volume": "ml", "units": "units"}.get(kind, "")
+
+
+# The frequency ceiling as the source words it, for display.
+_CAP_TEXT = re.compile(
+    r"(?:not more than|no more than|maximum(?: of)?|max\.?|up to|not exceeding)\s*\d+\s*(?:(?:-|–|to)\s*\d+\s*)?"
+    r"(?:times|doses)(?:\s*(?:a|per|in|/)\s*(?:day|24\s*h(?:ours?|rs?)?))?", re.I)
+_PER_DOSE_AFTER = re.compile(r"\s*/\s*dose\b|\s*per\s*dose\b", re.I)
+_PER_DAY_AFTER = re.compile(r"\s*/\s*day\b|\s*per\s*day\b|\s*daily\b|\s*/\s*24\s*h|\s*in\s*24\s*h|\s*a\s*day\b", re.I)
+
+
+def _amount(low: float, high: float, kind: str) -> str:
+    """"200 mg", "100 - 200 mg", "150 mcg" - one unit for both ends."""
+    scale, unit = (1000.0, "mcg") if kind == "mass" and high < 1 else (1.0, _unit_word(kind))
+    a, b = round(low * scale, 2), round(high * scale, 2)
+    return f"{b:g} {unit}" if abs(a - b) < 1e-9 else f"{a:g} - {b:g} {unit}"
+
+
+def for_patient(source_text: str, weight_kg: float | None, paediatric: bool, age: float | None = None,
+                kind: str | None = None) -> str:
+    """The source's per-kg dose worked out for this weight, with the source's
+    own frequency ceiling: "200 mg per dose (10 mg/kg x 20 kg), not more than
+    3 - 4 times in 24 hours". Arithmetic on the quoted text only - "" when the
+    source gives no per-kg dose for this cohort, or no weight was recorded.
+    2026-11-16: the report flagged 240 - 480 mg paracetamol as above the dengue
+    CPG's 10 mg/kg/dose but never said what the right amount was."""
+    if not weight_kg or not source_text:
+        return ""
+    text, specific = segment_for_cohort(source_text, paediatric)
+    if specific and not text.strip():
+        return ""
+    if paediatric:
+        text, laddered = segment_for_age(text, age)
+        if laddered and not text:
+            return ""
+    per = [q for q in parse(text) if q.per_kg and not q.is_max and (kind is None or q.kind == kind)]
+    if not per:
+        return ""
+    q = per[0]
+    amount = _amount(q.low * weight_kg, q.high * weight_kg, q.kind)
+    at = text.find(q.text)
+    after = text[at + len(q.text): at + len(q.text) + 16] if at >= 0 else ""
+    basis = " per dose" if _PER_DOSE_AFTER.match(after) else " per day" if _PER_DAY_AFTER.match(after) else ""
+    out = f"{amount}{basis} ({q.text} x {weight_kg:g} kg)"
+    ceiling = _CAP_TEXT.search(text)
+    if ceiling:
+        out += f", {ceiling.group(0).strip()}"
+    return out
 
 
 @dataclass(frozen=True)
@@ -222,6 +430,7 @@ def check(
     sources: list[tuple[str, str]],
     weight_kg: float | None = None,
     paediatric: bool = False,
+    age: float | None = None,
 ) -> Verdict:
     """Compare a stated dose against every authoritative source text.
 
@@ -245,6 +454,11 @@ def check(
         if cohort_specific and not text.strip():
             cohort_blocked.append(label)
             continue
+        if paediatric:
+            text, laddered = segment_for_age(text, age)
+            if laddered and not text:
+                cohort_blocked.append(f"{label} (no age band for {age:g} years)")
+                continue
         src = parse(text)
         if not src:
             continue

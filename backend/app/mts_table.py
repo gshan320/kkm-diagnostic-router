@@ -1639,6 +1639,7 @@ def floor(
     vitals,
     clinical_text: str = "",
     observations: Observations | None = None,
+    extra: list[Finding] | None = None,
 ) -> tuple[int, list[str]]:
     """The most acute level the observations alone justify, with its reasons.
 
@@ -1646,8 +1647,12 @@ def floor(
     as the empty-reasons default: page 7's Level 5 column is "No Fever / No Pain
     / Vital Signs within normal limits / Normal Limits", and a patient who
     matches it is a documented Routine, not an absence of evidence.
+
+    `extra` carries findings read elsewhere - the complaints-list cells
+    (mts_complaints.py) - which compete with these on level alone.
     """
-    findings = evaluate(age, vitals, clinical_text, observations)
+    findings = sorted(evaluate(age, vitals, clinical_text, observations) + list(extra or []),
+                      key=lambda f: f.level)
     paed_floor = 4 if age < PAEDIATRIC_FLOOR_AGE else 5
 
     if not findings:

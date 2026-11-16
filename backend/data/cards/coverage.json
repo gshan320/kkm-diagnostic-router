@@ -1,7 +1,7 @@
 {
  "summary": {
-  "GAP": 1055,
-  "COVERED": 744,
+  "GAP": 1052,
+  "COVERED": 743,
   "PARTIAL": 176
  },
  "cards": [
@@ -3061,32 +3061,6 @@
     "monitoring": "COVERED"
    },
    "gaps": []
-  },
-  {
-   "id": "dengue-shock",
-   "name": "dengue shock",
-   "acuity": "urgent",
-   "population": "paediatric",
-   "documents": [
-    "Management of Dengue Fever in Children"
-   ],
-   "status": {
-    "definition": "GAP",
-    "red_flag": "GAP",
-    "complication": "GAP",
-    "investigation": "GAP",
-    "treatment": "COVERED",
-    "avoid": "GAP",
-    "admission": "GAP",
-    "referral": "GAP",
-    "discharge": "GAP",
-    "monitoring": "COVERED"
-   },
-   "gaps": [
-    "red_flag",
-    "investigation",
-    "admission"
-   ]
   },
   {
    "id": "dentoalveolar-abscess-apical-periapical-periodontal-abscess",

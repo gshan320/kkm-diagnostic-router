@@ -658,6 +658,26 @@ class Disposition(str, Enum):
     DISCHARGE_WITH_FOLLOW_UP = "DISCHARGE_WITH_FOLLOW_UP"
 
 
+# Units a clinician names, most intensive first. Unambiguous words only:
+# "home" or "follow-up" alone could be advice, not a destination.
+_DISPOSITION_WORDS: tuple[tuple[re.Pattern, "Disposition"], ...] = (
+    # A PLACE: "fluid resuscitation" is a treatment, not the resuscitation bay.
+    (re.compile(r"\bresus(?:citation)?\s+(?:bay|room|area|zone|cubicle)\b|\bresus\b(?!\w)(?!\s+(?:fluid|with))",
+                re.I), Disposition.RESUSCITATION_BAY),
+    (re.compile(r"\b(?:p|n)?icu\b|\bhdu\b|intensive care|high[- ]dependency|critical care", re.I),
+     Disposition.ADMIT_ICU_HDU),
+    (re.compile(r"\bward\b|\badmit(?:ted)?\b|\badmission\b|\binpatient\b", re.I), Disposition.ADMIT_WARD),
+)
+
+
+def disposition_from_text(text: str) -> "Disposition | None":
+    """The most intensive destination a piece of text names, or None."""
+    for rx, value in _DISPOSITION_WORDS:
+        if rx.search(text or ""):
+            return value
+    return None
+
+
 class Citation(_LLMOut):
     source_id: str = Field(default="[S1]")
     document: str = Field(default="KKM Document")
@@ -742,8 +762,8 @@ class DrugRecommendation(_LLMOut):
     dose_verdict: str | None = Field(
         default=None,
         description=(
-            "Server-set: VERIFIED / EXCEEDS_MAXIMUM / DIFFERS_FROM_SOURCE / "
-            "NOT_COMPARABLE. Never model-authored."
+            "Server-set: VERIFIED / EXCEEDS_MAXIMUM / EXCEEDS_GUIDELINE_DOSE / "
+            "DIFFERS_FROM_SOURCE / NOT_COMPARABLE. Never model-authored."
         ),
     )
     dose_verdict_detail: str = Field(default="")
@@ -754,6 +774,15 @@ class DrugRecommendation(_LLMOut):
     dose_source_cpg: str = Field(
         default="",
         description="CPG dose sentence quoted VERBATIM, with its page.",
+    )
+    dose_for_patient: str = Field(
+        default="",
+        description=(
+            "Server-set, never model-authored: when the stated dose departs from its "
+            "source, that source's per-kg dose worked out for this patient's weight, "
+            "with the source's frequency ceiling and reference. Arithmetic on the "
+            "quoted text only."
+        ),
     )
     indication_supported: bool | None = Field(
         default=None,
@@ -983,7 +1012,17 @@ class DiagnosticSchema(_LLMOut):
     @field_validator("disposition", mode="before")
     @classmethod
     def _norm_disposition(cls, v: Any) -> Any:
-        return _enum_token(v)
+        if isinstance(v, list):
+            v = " ".join(str(x) for x in v)
+        token = _enum_token(v)
+        if isinstance(token, str) and token not in Disposition.__members__:
+            # A unit named in the model's own words ("ADMIT_HDU", "PICU",
+            # "Resuscitation bay then ICU") - the most intensive one named.
+            # Ambiguous wording ("SEND_HOME_MAYBE") still fails, as before.
+            found = disposition_from_text(token.replace("_", " "))
+            if found is not None:
+                return found.value
+        return token
 
     @field_validator("mts_triage_label", mode="before")
     @classmethod

@@ -436,6 +436,7 @@ function investigationsBlock(result: TriageResponse): string {
 const DOSE_LABEL: Record<string, [string, string]> = {
   VERIFIED: ["dose-ok", "DOSE VERIFIED"],
   EXCEEDS_MAXIMUM: ["dose-bad", "EXCEEDS STATED MAXIMUM"],
+  EXCEEDS_GUIDELINE_DOSE: ["dose-bad", "ABOVE GUIDELINE DOSE"],
   DIFFERS_FROM_SOURCE: ["dose-warn", "DIFFERS FROM SOURCE"],
   NOT_COMPARABLE: ["dose-grey", "DOSE NOT VERIFIED"],
 };
@@ -455,6 +456,8 @@ function doseSources(drug: DrugRecommendation): string {
     lines.push(`<div class="src"><em>Formulary:</em> ${esc(drug.dose_source_fukkm)}</div>`);
   if (drug.dose_source_cpg?.trim())
     lines.push(`<div class="src"><em>Guideline:</em> ${esc(drug.dose_source_cpg)}</div>`);
+  if (drug.dose_for_patient?.trim())
+    lines.push(`<div class="src"><em>Source dose for this patient:</em> <strong>${esc(drug.dose_for_patient)}</strong></div>`);
   if (verdict && verdict !== "VERIFIED" && drug.dose_verdict_detail?.trim())
     lines.push(`<div class="src"><em>Check:</em> ${esc(drug.dose_verdict_detail)}</div>`);
   if (!badge && lines.length === 0) return "";

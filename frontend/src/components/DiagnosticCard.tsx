@@ -563,7 +563,8 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                             className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
                               drug.dose_verdict === "VERIFIED"
                                 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
-                                : drug.dose_verdict === "EXCEEDS_MAXIMUM"
+                                : drug.dose_verdict === "EXCEEDS_MAXIMUM" ||
+                                    drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE"
                                   ? "bg-rose-600 text-white"
                                   : drug.dose_verdict === "DIFFERS_FROM_SOURCE"
                                     ? "bg-amber-300 text-amber-950"
@@ -574,6 +575,8 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                               ? "DOSE VERIFIED"
                               : drug.dose_verdict === "EXCEEDS_MAXIMUM"
                                 ? "EXCEEDS STATED MAXIMUM"
+                                : drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE"
+                                ? "ABOVE GUIDELINE DOSE"
                                 : drug.dose_verdict === "DIFFERS_FROM_SOURCE"
                                   ? "DIFFERS FROM SOURCE"
                                   : "DOSE NOT VERIFIED"}
@@ -589,6 +592,12 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                           <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
                             <span className="font-semibold text-slate-500">Guideline: </span>
                             {drug.dose_source_cpg}
+                          </p>
+                        )}
+                        {drug.dose_for_patient && (
+                          <p className="mt-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                            <span className="text-slate-500 dark:text-slate-400">Source dose for this patient: </span>
+                            {drug.dose_for_patient}
                           </p>
                         )}
                         {drug.dose_verdict !== "VERIFIED" &&

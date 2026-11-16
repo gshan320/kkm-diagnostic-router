@@ -24,8 +24,8 @@ from pydantic import ValidationError
 from . import (
     attention_audit, cards, complications, disposition_rules,
     completeness, config, contraindications, distill, dosing, focus, formulary, gpu_queue,
-    indications, mts_table, negatives, population, progress, red_flags, redirection,
-    references, versioning,
+    indications, mts_complaints, mts_table, negatives, population, progress, red_flags, redirection,
+    references, sections, topic, versioning,
 )
 from .ingest import get_collection
 from .schemas import (
@@ -209,7 +209,10 @@ EVALUATION SEQUENCE & GROUNDING RULES:
 4. You MUST triage based on the WORST SINGLE CRITERION from steps 1-3.
 5. Every red flag, immediate action and drug MUST carry the source_id of the
    [S#] chunk it came from, and name the guideline in supporting_cpg.
-6. You MUST output strictly in the requested JSON format without markdown wrappers.
+6. Treat THIS patient's condition only from a source about it. A chunk whose
+   chapter names a different condition (e.g. a nephrotic-syndrome page for a
+   dengue patient) is never the source of an action, a fluid or a dose.
+7. You MUST output strictly in the requested JSON format without markdown wrappers.
 
 {SOURCE_TYPES}
 {DRUG_GROUNDING}"""
@@ -258,6 +261,41 @@ UNVERIFIED_MEANING = (
 _SLOT = re.compile(r"<[a-z][^<>]{2,79}>")
 
 
+def _stated_dose(drug, req: TriageRequest | None) -> str:
+    """The dose the report states for THIS patient's cohort."""
+    child = req is not None and req.age < config.PAEDIATRIC_AGE_YEARS
+    first = drug.paediatric_dose if child else drug.adult_dose
+    return str(first or drug.adult_dose or drug.paediatric_dose or "").strip()
+
+
+def _formulary_for(drug, req: TriageRequest | None) -> "formulary.Match | None":
+    """The FUKKM match for a recommended drug, with the formulation a
+    clinician would reach for with THIS patient as `best`.
+
+    2026-11-15: paracetamol for a 6-year-old printed "Matched to Paracetamol
+    500 mg Tablet [FUKKM 1211]" with the ADULT dose line beside a "DOSE
+    VERIFIED" badge that had in fact been earned against the syrup (FUKKM
+    1207). For a child the pick is now a child-appropriate systemic form
+    whose dose text has a band for this child's age."""
+    match = formulary.lookup(str(drug.drug_name or ""), str(drug.route or ""), _stated_dose(drug, req))
+    if match is None or req is None or req.age >= config.PAEDIATRIC_AGE_YEARS:
+        return match
+    fitting = _fitting_formulations(list(match.entries), child=True, route=_route_cue(str(drug.route or "")))
+
+    def fits_age(e) -> bool:
+        seg, _ = dosing.segment_for_cohort(e.dosage or "", True)
+        seg, _ = dosing.segment_for_age(seg, req.age)
+        return bool(dosing.parse(seg))
+
+    best = next((e for e in fitting if fits_age(e)), fitting[0] if fitting else match.best)
+    if best is match.best:
+        return match
+    # The route still selects the category when the new pick is in its forms.
+    return replace(match, best=best,
+                   route_matched=bool(formulary.route_key(str(drug.route or "")))
+                   and formulary._route_bonus(str(drug.route or ""), best) > 0)
+
+
 def _formulary_index(sources: list[RetrievedSource]) -> list[tuple[str, RetrievedSource]]:
     """Retrieved FUKKM chunks, as (lowercased drug name, source)."""
     return [
@@ -284,7 +322,7 @@ def _match_formulary(
 
 
 def _ground_prescriber_categories(
-    diagnostic: DiagnosticSchema, sources: list[RetrievedSource]
+    diagnostic: DiagnosticSchema, sources: list[RetrievedSource], req: TriageRequest | None = None,
 ) -> None:
     """Force every prescriber_category to agree with the FUKKM record, by direct
     name lookup over the whole formulary.
@@ -309,9 +347,9 @@ def _ground_prescriber_categories(
         claimed = str(drug.prescriber_category or "").strip()
         # The stated dose participates in the lookup so the category and the
         # quoted dose text cite the SAME formulation. Without it the category
-        # cited the 150mg tablet while the dose cited the 300mg one.
-        stated_dose = str(drug.adult_dose or drug.paediatric_dose or "")
-        match = formulary.lookup(str(drug.drug_name or ""), str(drug.route or ""), stated_dose)
+        # cited the 150mg tablet while the dose cited the 300mg one. For a
+        # child, the child's dose and a child formulation (_formulary_for).
+        match = _formulary_for(drug, req)
 
         if match is None:
             if claimed and claimed != UNVERIFIED:
@@ -662,6 +700,103 @@ def _check_avoid_statements(diagnostic: DiagnosticSchema, req: TriageRequest) ->
         log.warning("GROUNDING  %s", diagnostic.avoid_warning)
 
 
+def _caution_key(quote: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (quote or "").lower())[:80]
+
+
+# What a caution is ABOUT, so two sentences giving the same advice count once.
+_CAUTION_SUBJECT = (
+    (re.compile(r"non[- ]?steroidal|anti[- ]?inflammator|\bnsaids?\b", re.I), "nsaid"),
+    (re.compile(r"aspirin|acetylsalicylic", re.I), "aspirin"),
+    (re.compile(r"ibuprofen", re.I), "ibuprofen"),
+    (re.compile(r"mefenamic|ponstan", re.I), "mefenamic acid"),
+    (re.compile(r"intramuscular|\bim injection", re.I), "intramuscular injection"),
+    (re.compile(r"(?<!non-)(?<!non )(?<!non)\bsteroids?\b|corticosteroid", re.I), "steroid"),
+    (re.compile(r"hydroxyethyl starch|\bhes\b", re.I), "hydroxyethyl starch"),
+    (re.compile(r"glucose[- ]containing|\bgns\b", re.I), "glucose-containing fluid"),
+    (re.compile(r"platelet", re.I), "platelets"),
+    (re.compile(r"fresh[- ]frozen plasma|\bffp\b", re.I), "fresh frozen plasma"),
+    (re.compile(r"central (?:venous|line)|\bcvc\b|subclavian", re.I), "central line"),
+    (re.compile(r"intubation", re.I), "intubation"),
+    (re.compile(r"nasogastric", re.I), "nasogastric tube"),
+    (re.compile(r"pleural tap|chest drain|intercostal drain", re.I), "pleural drainage"),
+    (re.compile(r"antibiotic", re.I), "antibiotics"),
+    (re.compile(r"sodium bicarbonate", re.I), "sodium bicarbonate"),
+    # "use of large amount of ns ... hyperchloremic acidosis" and "large
+    # volumes of 0. 9 % sodium chloride ... hyperchloraemic acidosis" are one
+    # caution (both were shown on 2026-11-16, displacing the steroid caution).
+    (re.compile(r"normal saline|(?<!bi)(?<!bi )sodium chloride|\bns\b|hyperchlor\w*", re.I), "normal saline"),
+)
+
+
+def _caution_subjects_text(text: str) -> frozenset[str]:
+    return frozenset(name for rx, name in _CAUTION_SUBJECT if rx.search(text or ""))
+
+
+def _caution_subjects(item) -> frozenset[str]:
+    found = _caution_subjects_text(f"{item.label} {item.quote}")
+    return found or frozenset(t.lower() for t in item.terms if len(t) >= 4)
+
+
+_IM_ROUTE = re.compile(r"\bIM\b|intramuscular", re.I)
+_NSAID_NAMES = re.compile(r"\b(?:ibuprofen|diclofenac|naproxen|mefenamic|etoricoxib|celecoxib|ketorolac|"
+                          r"indomethacin|piroxicam|meloxicam|ketoprofen|aspirin|acetylsalicylic)\b", re.I)
+_NSAID_CLASS = re.compile(r"non[- ]?steroidal|\bnsaids?\b|anti[- ]?inflammatory (?:drugs|agents)", re.I)
+# An alarm needs a sentence that FORBIDS; "use of large amount of NS also can
+# give rise to hyperchloremic acidosis" is a caution to read, not a reason to
+# flag every saline order.
+_PROHIBITIVE = re.compile(
+    r"\bavoid\w*|\bdo not\b|\bdon't\b|\bnever\b|\bmust not\b|\bshould not\b|contraindicat\w*|\bnot recommended\b", re.I)
+
+
+def _check_plan_against_cautions(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
+    """Every KKM "avoid" sentence for this diagnosis that names something the
+    plan GIVES - a drug, a route, a fluid, a procedure - is quoted as an alarm.
+
+    negatives.py covers the drugs its curated table names; this covers every
+    condition with a card, from the card's own verified sentences: ibuprofen
+    or an intramuscular injection for dengue, dopamine in cardiogenic shock,
+    a glucose-containing fluid for dengue shock. Warns; never removes - the
+    avoid sentence may carry a condition the patient does not meet, and the
+    clinician reads it."""
+    cs = _cards_for(diagnostic, req)
+    if not cs:
+        return
+    items = [i for i in cards.cautions(cs, _patient_state(req), req.age, bool(req.pregnant))
+             if _PROHIBITIVE.search(i.quote)]
+    if not items:
+        return
+    given: list[tuple[str, str, str]] = []  # (where, text, drug name)
+    for d in diagnostic.drug_recommendations:
+        given.append((f"drug {d.drug_name}", f"{d.drug_name} {d.route}", str(d.drug_name or "")))
+    for a in diagnostic.immediate_actions:
+        if a.origin != "source" and _ADMINISTER.search(a.action or ""):
+            given.append((f"action {a.sequence}", str(a.action or ""), ""))
+    lines: list[str] = []
+    for where, text, drug_name in given:
+        names = _drug_aliases(drug_name) if drug_name else set()
+        name_rx = _alias_pattern(names) if names else None
+        nsaid = bool(_NSAID_NAMES.search(text))
+        for it in items:
+            hit = cards.present(it, text)
+            # The drug named in the avoid sentence itself ("... aspirin,
+            # ibuprofen or other NSAIDs"), or as a member of the class it names.
+            if not hit and name_rx is not None and name_rx.search(it.quote):
+                hit = True
+            if not hit and nsaid and _NSAID_CLASS.search(it.quote):
+                hit = True
+            if not hit and _IM_ROUTE.search(text) and re.search(r"intramuscular", it.quote, re.I):
+                hit = True
+            if hit:
+                lines.append(f"{where}: \"{_clean_quote(it.quote)[:240]}\" [{it.where}]")
+                break
+    if lines:
+        note = ("A KKM SOURCE ADVISES AGAINST something this plan gives - read the quoted sentence "
+                "before acting: " + " | ".join(dict.fromkeys(lines)))
+        diagnostic.avoid_warning = f"{diagnostic.avoid_warning} {note}".strip()
+        log.warning("GROUNDING  %s", note)
+
+
 # ------------------------------------------------- truncated / looping output
 def _was_truncated(raw: str) -> bool:
     """True when the model's JSON never closed - it hit the token cap mid-object
@@ -742,7 +877,7 @@ def _filter_population(chunks: list[Retrieved], age: float) -> tuple[list[Retrie
     cited the Paediatric Protocols' sea-snake envenomation page."""
     kept, dropped = [], {}
     for c in chunks:
-        if population.allowed(c.metadata, age):
+        if population.allowed(c.metadata, age) and topic.chapter_population_ok(c.metadata, age):
             kept.append(c)
         else:
             t = str(c.metadata.get("cpg_title", "?"))
@@ -825,7 +960,12 @@ repeat urgent urgently routine should their within every other which where there
 those about after before during using given giving based level closely clinical signs
 symptoms severe acute management treatment treat treated require required requires
 recommended recommend guideline guidelines appropriate prevent risk potential possible
-intravenous""".split())
+intravenous child children adult adults infant infants paediatric pediatric neonate neonates
+elderly people person""".split())
+# Who the patient is, not what the item says: "Hypotension in a child" failed
+# against Paediatric Protocols p549 ("severe dengue with hypotension") on the
+# two-shared-terms rule because the sentence did not also say "child"
+# (2026-11-16 01:43).
 
 
 def _stems(text: str) -> set[str]:
@@ -869,17 +1009,83 @@ def set_support_idf(docs: list[str]) -> None:
     _IDF.update({t: math.log(n / (1 + c)) for t, c in df.items()})
 
 
+# One clinical concept, several spellings. A term of the item counts as shared
+# when the passage says the same concept another way: "Cold peripheries and
+# CRT > 2s" against the dengue CPG p60 checklist "Capillary refill time - >2
+# seconds Extremities - Temperature (cold)" shared no term at all and lost its
+# citation (2026-11-16 01:43). Matched as phrases, so "refill" alone or
+# "limbs" in "limb ischaemia" never stands for capillary refill or peripheries
+# unless the phrase itself is there; the item's own term weights and the
+# two-shared-terms rule are unchanged.
+_SUPPORT_CONCEPTS = tuple((key, re.compile(rx, re.I)) for key, rx in (
+    ("crt", r"\bcrt\b|\bcap(?:illary)? refill\w*"),
+    ("periphery", r"\bperipher\w*|\bextremit\w*|\blimbs\b"),
+    ("hypotension", r"\bhypotensi\w*|\blow (?:blood pressure|bp)\b"),
+    ("hypoxia", r"\bhypox\w*|\bdesaturat\w*"),
+    ("dyspnoea", r"\bdyspno?e\w*|\bbreathless\w*|\bshort(?:ness)? of breath\b|\bsob\b"),
+    ("tachycardia", r"\btachycardi\w*|\b(?:rapid|fast) (?:pulse|heart ?rate)\b"),
+    ("bradycardia", r"\bbradycardi\w*|\bslow (?:pulse|heart ?rate)\b"),
+    ("haematocrit", r"\bhct\b|\bha?ematocrit\w*|\bpcv\b|\bpacked cell volume\b"),
+    ("blood count", r"\bfbc\b|\bcbc\b|\b(?:full|complete) blood count\b"),
+    ("ecg", r"\becg\b|\bekg\b|\belectrocardiogra\w*"),
+    ("oximetry", r"\bspo2\b|\bpulse oximet\w*|\boxygen saturation\b"),
+    ("cross match", r"\bgxm\b|\bcross[- ]?match\w*|\bgroup and (?:cross[- ]?)?match\w*"),
+    ("liver function", r"\blfts?\b|\bliver function\w*"),
+    ("renal profile", r"\bbuse\b|\bbue\b|\brenal (?:profile|function)\w*|\burea and electrolytes\b"),
+    ("blood gas", r"\babg\b|\bvbg\b|\bblood gas\w*"),
+    ("saline", r"\bns\b|\bnormal saline\b|\bsodium chloride 0\.9\b|\b0\.9\s*% (?:sodium chloride|saline)\b"),
+    ("ringer", r"\brl\b|\bringer\w*|\bhartmann\w*"),
+    ("intraosseous", r"\bio\b|\bintraosseous\b"),
+    ("red cells", r"\bprbcs?\b|\bpacked red (?:blood )?cells\b|\bpacked cells\b"),
+    ("whole blood", r"\bfwb\b|\bwb\b|\bwhole blood\b"),
+    ("plasma", r"\bffp\b|\bfresh frozen plasma\b"),
+    ("gcs", r"\bgcs\b|\bglasgow coma\w*"),
+    ("kidney injury", r"\baki\b|\bacute kidney injury\b|\bacute renal failure\b"),
+    ("glucose", r"\bcbg\b|\bcapillary blood glucose\b|\bdextrostix\b|\bblood (?:sugar|glucose)\b"),
+    ("oliguria", r"\boligur\w*|\banuri\w*|\b(?:reduced|decreased|low|poor) urine output\b"),
+    ("consciousness", r"\bdrows\w*|\blethar\w*|\b(?:reduced|altered|impaired) (?:level of )?conscious\w*|"
+                      r"\baltered mental\w*|\bobtund\w*"),
+    ("bleeding", r"\bbleed\w*|\bha?emorrha\w*"),
+    ("fever", r"\bfever\w*|\bpyrex\w*|\bfebrile\b"),
+    ("seizure", r"\bseizures?\b|\bconvuls\w*|\bfits\b"),
+))
+
+
+def _concepts(text: str) -> set[str]:
+    return {key for key, rx in _SUPPORT_CONCEPTS if rx.search(text or "")}
+
+
+def _concept_of(item: str, mine: set[str]) -> dict[str, str]:
+    """item term -> the concept whose phrase in the item it comes from."""
+    out: dict[str, str] = {}
+    for key, rx in _SUPPORT_CONCEPTS:
+        for m in rx.finditer(item or ""):
+            for t in _support_terms(m.group(0), item=True) | _support_terms(m.group(0).lower()):
+                if t in mine:
+                    out.setdefault(t, key)
+    return out
+
+
+def _shared(mine: set[str], concept_of: dict[str, str], window: str) -> set[str]:
+    """The item's terms this window states - by the same word, or by another
+    spelling of the same concept."""
+    words = _support_terms(window)
+    said = _concepts(window) if concept_of else set()
+    return {t for t in mine if t in words or concept_of.get(t) in said}
+
+
 def _support(item: str, passage: str) -> tuple[float, set[str]]:
     """(share of the item's term weight in the best sentence window, shared terms)."""
     mine = _support_terms(item, item=True)
     if not mine:
         return 0.0, set()
+    concept_of = _concept_of(item, mine)
     total = sum(_IDF.get(t, _IDF_DEFAULT) for t in mine) or 1.0
     _, sents = distill.sentences(passage)
     windows = sents + [f"{a} {b}" for a, b in zip(sents, sents[1:])]
     best, best_shared = 0.0, set()
     for w in windows or [passage or ""]:
-        shared = mine & _support_terms(w)
+        shared = _shared(mine, concept_of, w)
         score = sum(_IDF.get(t, _IDF_DEFAULT) for t in shared) / total
         if score > best:
             best, best_shared = score, shared
@@ -898,11 +1104,148 @@ def _supported(item: str, passage: str) -> bool:
 
 def _red_flag_supported(flag, passage: str) -> bool:
     # A long "why" dilutes the share; the flag's own name is judged too.
-    return _supported(str(flag.flag or ""), passage) or _supported(f"{flag.flag} {flag.why_it_matters}", passage)
+    if _supported(str(flag.flag or ""), passage):
+        return True
+    if not _supported(f"{flag.flag} {flag.why_it_matters}", passage):
+        return False
+    # The explanation alone must not carry it: "Renal impairment risk -
+    # reduced urine output ..." stood on the paracetamol page (dengue CPG
+    # p33) through "urine output" (2026-11-16). One of the flag's own terms
+    # must be in the passage.
+    name = str(flag.flag or "")
+    own = _support_terms(name, item=True)
+    return not own or bool(_shared(own, _concept_of(name, own), passage))
+
+
+def _treatment_play(diagnostic: DiagnosticSchema, req: TriageRequest, differentials: bool = False) -> set[str]:
+    """Conditions in play once the model has answered: the intake and the
+    patient's state, the working diagnosis with its condition-card lineage -
+    and, with `differentials`, the conditions still to exclude.
+
+    A REGIMEN must come from a source about the working diagnosis or the
+    patient's own state: with the differentials in play, "Acute
+    Gastroenteritis with Dehydration" listed beside dengue shock would have
+    licensed the gastroenteritis chapter's rehydration plan. A red flag or a
+    drug's citation may rest on a differential's chapter."""
+    primary = str(diagnostic.primary_diagnosis.condition or "").strip()
+    extra = [primary] if primary.lower() not in _NO_DIAGNOSIS else []
+    if differentials:
+        extra += [str(d.condition or "") for d in diagnostic.differential_diagnoses]
+    extra += [n for c in _cards_for(diagnostic, req) for n in (c.name,) + c.aliases]
+    return topic.play(_play_texts(req, extra))
+
+
+def _off_topic(chunks: list[Retrieved], in_play: set[str]) -> dict[str, "topic.Verdict"]:
+    """sid -> verdict for every passage whose chapter is about another condition."""
+    out = {}
+    for i, c in enumerate(chunks, start=1):
+        v = topic.judge(c.metadata, c.text, in_play)
+        if v.status == topic.OFF:
+            out[f"S{i}"] = v
+    return out
+
+
+def _topical(chunks: list[Retrieved], off: dict) -> list[Retrieved]:
+    """The passages that may supply a quantity or a dose for this patient."""
+    return [c for i, c in enumerate(chunks, start=1) if f"S{i}" not in off]
+
+
+def _check_source_topic(
+    diagnostic: DiagnosticSchema, req: TriageRequest, chunks: list[Retrieved], model_saw: int | None = None,
+) -> dict[str, "topic.Verdict"]:
+    """No action, drug or red flag may rest on a chapter about another condition.
+
+    2026-11-15: "Fluid bolus 5% albumin 20 ml/kg over 20-30 minutes without
+    diuretic [S2]" for a child in dengue shock - S2 the Paediatric Protocols'
+    nephrotic-syndrome page. The support check passed (every word was on the
+    page), so did the quantity check (every number was).
+
+      - an action carrying a dose, volume or rate from such a page is REMOVED:
+        the regimen belongs to the other condition, and moving its citation to
+        a page that shares its words would launder it;
+      - an action with no quantity ("monitor urine output") moves to a passage
+        about this patient that supports it, or stays uncited and named;
+      - a drug or red flag loses the off-topic citation (the indication gate
+        and the support check judge what is left).
+
+    Returns the off-topic passages, so the quantity and dose checks can stop
+    reading them."""
+    if not config.SOURCE_TOPIC_CHECK:
+        return {}
+    off = _off_topic(chunks, _treatment_play(diagnostic, req))
+    # A red flag or a drug citation may rest on a differential's chapter.
+    off_cited = _off_topic(chunks, _treatment_play(diagnostic, req, differentials=True))
+    if not off:
+        return off
+    by_sid = {f"S{i}": c for i, c in enumerate(chunks, start=1)}
+    seen = list(by_sid)[:model_saw] if model_saw is not None else list(by_sid)
+    clinical = [s for s in seen if s not in off and by_sid[s].metadata.get("doc_type") in config.CLINICAL_DOC_TYPES]
+    removed, moved, stripped = [], [], []
+
+    def why(sid: str) -> str:
+        c = by_sid[sid]
+        v = off.get(sid) or off_cited.get(sid)
+        return f"[{sid}] {topic.where(c.metadata)} - {v.reason if v else 'about another condition'}"
+
+    keep = []
+    for a in diagnostic.immediate_actions:
+        ids = _SID.findall(str(a.source_id or ""))
+        bad = [s for s in ids if s in off]
+        if not bad or a.origin == "source":
+            keep.append(a)
+            continue
+        good = [s for s in ids if s not in off]
+        text = str(a.action or "")
+        if good:
+            a.source_id = ", ".join(f"[{g}]" for g in good)
+            stripped.append(f"action {a.sequence}: {', '.join(why(s) for s in bad)}")
+            keep.append(a)
+            continue
+        if _ACTION_QTY_RE.search(text):
+            removed.append(f"\"{text[:90]}\" ({'; '.join(why(s) for s in bad)})")
+            continue
+        alt = max(((_support(text, by_sid[s].text)[0], s) for s in clinical if _supported(text, by_sid[s].text)),
+                  default=None)
+        if alt is not None:
+            a.source_id = f"[{alt[1]}]"
+            moved.append(f"action {a.sequence}: {', '.join('[' + s + ']' for s in bad)} -> [{alt[1]}] "
+                         f"({topic.where(by_sid[alt[1]].metadata)})")
+        else:
+            a.source_id = ""
+            stripped.append(f"action {a.sequence}: {', '.join(why(s) for s in bad)}")
+        keep.append(a)
+    diagnostic.immediate_actions = keep
+
+    for where, obj in ([(f"drug {d.drug_name}", d) for d in diagnostic.drug_recommendations]
+                       + [(f"red flag {i}", f) for i, f in enumerate(diagnostic.red_flags, start=1)
+                          if f.origin != "source"]):
+        ids = _SID.findall(str(obj.source_id or ""))
+        bad = [s for s in ids if s in off_cited]
+        if bad:
+            obj.source_id = ", ".join(f"[{s}]" for s in ids if s not in off_cited)
+            stripped.append(f"{where}: {', '.join(why(s) for s in bad)}")
+
+    parts = []
+    primary = str(diagnostic.primary_diagnosis.condition or "this patient's condition")
+    if removed:
+        parts.append(f"CROSS-CONDITION SOURCE - removed, because the regimen comes from a chapter about another "
+                     f"condition, not {primary}: " + "; ".join(removed)
+                     + ". Take the regimen from the guideline for this condition.")
+    if stripped:
+        parts.append("Citation to a chapter about another condition removed - " + "; ".join(stripped) + ".")
+    if moved:
+        parts.append("Citation moved from a chapter about another condition to one about this patient - "
+                     + "; ".join(moved) + ".")
+    if parts:
+        note = " ".join(parts)
+        diagnostic.consistency_warning = f"{note} {diagnostic.consistency_warning}".strip()
+        log.warning("GROUNDING  %s", note)
+    return off
 
 
 def _align_citations(
     diagnostic: DiagnosticSchema, chunks: list[Retrieved], model_saw: int | None = None,
+    excluded: set[str] | frozenset[str] = frozenset(),
 ) -> int:
     """A4.2: move a citation to the passage that supports the item.
 
@@ -929,7 +1272,7 @@ def _align_citations(
 
     def candidates(kind: str):
         for sid, c in by_sid.items():
-            if sid not in seen:
+            if sid not in seen or sid in excluded:
                 continue
             dt = c.metadata.get("doc_type")
             if kind != "red_flag" and dt in not_guidance:
@@ -958,7 +1301,7 @@ def _align_citations(
         ids = _SID.findall(str(obj.source_id or ""))
         if not ids:
             return True
-        good = [sid for sid in ids if sid in by_sid and ok(kind, obj, by_sid[sid])]
+        good = [sid for sid in ids if sid in by_sid and sid not in excluded and ok(kind, obj, by_sid[sid])]
         if good:
             if len(good) < len(ids):
                 obj.source_id = ", ".join(f"[{g}]" for g in good)
@@ -1086,7 +1429,8 @@ def _derive_vitals_levels(diagnostic: DiagnosticSchema, req: TriageRequest) -> N
     findings = mts_table.evaluate(req.age, req.vitals, _intake_text(req), req.observations())
     best: dict[str, int] = {}
     for f in findings:
-        best[f.parameter] = min(best.get(f.parameter, 9), f.level)
+        key = _row_key(f.parameter)
+        best[key] = min(best.get(key, 9), f.level)
     for row in diagnostic.vitals_interpretation:
         param = next((p for rx, p in _VITAL_PARAM if rx.search(row.parameter or "")), None)
         row.mts_level_triggered = str(best[param]) if param and param in best else ""
@@ -1096,6 +1440,18 @@ _VITAL_ROWS = (
     ("BP", "Blood pressure"), ("HR", "Heart rate"), ("RR", "Respiratory rate"), ("Temp", "Temperature"),
     ("SpO2", "SpO2"), ("GCS", "GCS"), ("Glucose", "Capillary blood glucose"), ("Pain", "Pain score"),
 )
+# The MTS module names a parameter by the cell it read: page 14's paediatric
+# band is "SBP", page 7's adult row "BP". Both are the blood-pressure row.
+# 2026-11-15: a 6-year-old's BP 82/60 matched page 14's "80 - 90 mmHg" at
+# Level 2 - the level the report was set at - while the table beside it said
+# "Meets no MTS 2022 criterion above Level 5", because "SBP" was looked up
+# as "BP". tests/test_report_fixes_20261116.py checks every parameter the
+# module can emit has a row here.
+_PARAM_ROW = {"SBP": "BP", "Systolic BP": "BP", "Temperature": "Temp", "Glucose": "Glucose"}
+
+
+def _row_key(parameter: str) -> str:
+    return _PARAM_ROW.get(parameter, parameter)
 
 
 def _vitals_rows(req: TriageRequest) -> list[VitalInterpretation]:
@@ -1116,8 +1472,9 @@ def _vitals_rows(req: TriageRequest) -> list[VitalInterpretation]:
     }
     best: dict[str, mts_table.Finding] = {}
     for f in mts_table.evaluate(req.age, v, _intake_text(req), req.observations()):
-        if f.parameter not in best or f.level < best[f.parameter].level:
-            best[f.parameter] = f
+        key = _row_key(f.parameter)
+        if key not in best or f.level < best[key].level:
+            best[key] = f
     rows = []
     for key, label in _VITAL_ROWS:
         if values.get(key) is None:
@@ -1148,8 +1505,14 @@ def _flag_provisional_triage(diagnostic: DiagnosticSchema, req: TriageRequest) -
     missing = [(label, param) for field, label, param in _CORE_VITALS if getattr(v, field) is None]
     # Page 7 also has the Secondary Triage Officer perform "initial tests for
     # ECG, and Glucose estimation". An ECG is how hyperkalaemia shows first.
-    tests = [name for name, absent in (("ECG", not req.ecg_findings),
+    # Page 7 is the ADULT vital-signs page; pages 13-14 set no initial ECG for
+    # a child, so a child is not "provisional" for want of one (2026-11-16).
+    adult = req.age >= config.PAEDIATRIC_AGE_YEARS
+    tests = [name for name, absent in (("ECG", adult and not req.ecg_findings),
                                        ("capillary glucose", v.capillary_blood_glucose is None)) if absent]
+    # Level 1 cannot rise: a missing test changes nothing about the level.
+    if int(diagnostic.mts_triage_level) == 1:
+        tests = []
     if not missing and not tests:
         return
     cells = []
@@ -1168,7 +1531,8 @@ def _flag_provisional_triage(diagnostic: DiagnosticSchema, req: TriageRequest) -
         return
     diagnostic.triage_provisional_note = (
         f"PROVISIONAL - not measured: {', '.join(l for l, _ in missing)}. MTS secondary triage measures "
-        f"all vital signs (MTS 2022 p7); this level rests on what was recorded and can only rise."
+        f"all vital signs (MTS 2022 p7); this level rests on what was recorded"
+        + (" and can only rise." if int(diagnostic.mts_triage_level) > 1 else ".")
         + escalate + tests_note
     )
 
@@ -1459,16 +1823,27 @@ def _topic_gate(
         [req.complaint or "", req.history or ""] + hyp.all())))
     primary = _primary_forced(req)
     model_c = _model_hypotheses(req, hyp)
+    in_play = topic.play(_play_texts(req, hyp.all()))
     kept: list[Retrieved] = []
     dropped: dict[str, int] = {}
     background: dict[str, int] = {}
     secondary: dict[str, int] = {}
+    off_chapter: dict[str, int] = {}
     for c in chunks:
         meta = c.metadata
         title = str(meta.get("cpg_title", ""))
         low = title.lower()
         if meta.get("doc_type") not in config.CLINICAL_DOC_TYPES:
             kept.append(c)
+            continue
+        # 2026-11-15: a compendium is judged by the CHAPTER the passage sits
+        # in, before anything else lets it through - the Paediatric Protocols'
+        # nephrotic-syndrome albumin bolus reached a dengue-shock prompt
+        # because the book as a whole is general-purpose.
+        verdict = topic.judge(meta, c.text, in_play)
+        if verdict.status == topic.OFF:
+            key = f"{title} - {verdict.section}" if verdict.section else title
+            off_chapter[key] = off_chapter.get(key, 0) + 1
             continue
         if title in forced:
             # A rule's secondary document (a cause, a complication) is read,
@@ -1504,7 +1879,35 @@ def _topic_gate(
             "Topic gate: left out " + "; ".join(f"{t} ({n})" for t, n in dropped.items())
             + " - about conditions neither in the intake nor among the working hypotheses,"
               " or passages beyond the cap for a supporting document")
+    if off_chapter:
+        notes.append(
+            "Chapter gate: left out " + "; ".join(f"{t} ({n})" for t, n in off_chapter.items())
+            + " - chapters of a multi-topic book about a condition this patient is not being assessed for")
     return kept, notes
+
+
+def _family_free(text: str) -> str:
+    """`text` without the clauses about someone else - "Sibling had dengue two
+    weeks ago" is an exposure, not this patient's finding, and must not select
+    an MTS complaints-list row or put a condition in play by itself."""
+    parts = re.split(r"(?<=[.;])\s+|\n+", text or "")
+    keep = [p for p in parts if not _OTHER_PERSON.search(p)]
+    return " ".join(keep)
+
+
+_OTHER_PERSON = re.compile(
+    r"\b(?:sibling|brother|sister|mother|father|parent|grand(?:mother|father|parent)|aunt|uncle|cousin|"
+    r"family|neighbou?r|classmate|household|contact|friend|spouse|husband|wife)s?\b", re.I)
+
+
+def _play_texts(req: TriageRequest, extra: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """What puts a condition in play for this patient (topic.play): the intake
+    as recorded, its comorbidities, the red-flag rules it fires, the patient's
+    derived state, and whatever the caller adds (hypotheses before the model
+    answers; the diagnosis and differentials after)."""
+    return ([focus.strip_negated(req.complaint or ""), focus.strip_negated(req.history or "")]
+            + [c.value.replace("_", " ") for c in req.comorbidities]
+            + _rule_hypotheses(req) + [_patient_state(req)] + [x for x in extra if x])
 
 
 # --------------------------------------------- action quantities grounding
@@ -1540,6 +1943,25 @@ def _quantities(text: str) -> set[tuple[str, str, bool]]:
         key = (_UNIT_BASE.get(base, base), "/kg" in re.sub(r"\s+", "", unit))
         out.update((str(float(n)), *key) for n in _NUM_RE.findall(m.group("num")))
     return out
+
+
+def _per_kg(qty: set[tuple[str, str, bool]]) -> set[tuple[str, str, bool]]:
+    return {q for q in qty if q[2]}
+
+
+def _regimen_in_plan(text: str, plan_qty: list[set[tuple[str, str, bool]]]) -> bool:
+    """`text` gives a weight-based regimen ("10 - 20 ml/kg") the plan already
+    orders. A range must match whole; a single figure only when it is the
+    action's whole weight-based dose (2 ml/kg of dextrose is not 2 ml/kg of
+    something else in a longer order)."""
+    want = _per_kg(_quantities(text))
+    if not want:
+        return False
+    for have in plan_qty:
+        have_kg = _per_kg(have)
+        if want <= have_kg and (len(want) >= 2 or want == have_kg):
+            return True
+    return False
 
 
 def _ground_action_quantities(
@@ -1599,6 +2021,15 @@ _DOSE_PRESENT_RE = re.compile(
 )
 
 
+_FLUID_AS_TIME = re.compile(
+    r"\b(?:after|before|following|post[- ]?|during|until|between|before and after)\s+"
+    r"(?:(?:each|every|the|a|an|first|second|initial|rapid|fluid|iv)\s+){0,3}"
+    r"(?:bolus(?:es)?|resuscitation|infusion|fluids?)\b", re.I)
+_OBSERVE_ONLY = re.compile(
+    r"\s*(?:re-?assess\w*|assess\w*|monitor\w*|check\w*|measure\w*|observe\w*|review\w*|chart\w*|"
+    r"record\w*|watch\w*|target\w*|titrate\w* to)\b", re.I)
+
+
 def _check_dose_completeness(
     diagnostic: DiagnosticSchema, req: TriageRequest
 ) -> None:
@@ -1619,7 +2050,13 @@ def _check_dose_completeness(
 
     for action in diagnostic.immediate_actions:
         text = str(action.action or "")
-        if _DOSE_REQUIRED_RE.search(text) and not dosed(text):
+        # A fluid named only as the moment to look again is not a fluid order:
+        # "Reassess vitals, CRT, HCT, urine after bolus" was flagged for having
+        # no ml/kg (2026-11-16 replay). Neither is a line that only watches.
+        ordered = _FLUID_AS_TIME.sub(" ", text)
+        if _OBSERVE_ONLY.match(text):
+            continue
+        if _DOSE_REQUIRED_RE.search(ordered) and not dosed(text):
             missing.append(f"action {action.sequence}: {text[:70]}")
 
     for drug in diagnostic.drug_recommendations:
@@ -2076,6 +2513,68 @@ def _card_disposition_floor(diagnostic: DiagnosticSchema, req: TriageRequest) ->
     log.warning("GROUNDING  %s", note)
 
 
+def _lead_in(item, corpus: dict | None) -> str:
+    """The (up to two) sentences just before an item's quote in its chunk,
+    when they speak of the same state - "Close monitoring and frequent
+    reassessment ... children with dengue shock. They should be managed by
+    senior staff in hospitals with paediatricians." before the dengue CPG's
+    HDU/ICU sentence. Verbatim; "" when there is none."""
+    if not corpus:
+        return ""
+    pos = _pos(corpus).get(item.chunk_id)
+    if pos is None:
+        return ""
+    text = re.sub(r"\s+", " ", corpus["docs"][pos] or "")
+    at = text.lower().find(item.quote[:40].lower())
+    if at <= 0:
+        return ""
+    # A bullet starts a new statement as surely as a full stop does.
+    sents = [s.strip() for s in re.split(r"(?<=[.;!?])\s+|\s+[-•▪]\s+", text[:at]) if s.strip()]
+    heads = {w.split()[-1].lower() for w in item.when if w.split()}
+    tail = sents[-2:]
+    # The lead-in starts at a sentence about the same state.
+    while tail and not any(re.search(rf"\b{re.escape(h)}", tail[0], re.I) for h in heads):
+        tail = tail[1:]
+    lead = " ".join(tail).strip()
+    if not lead or len(lead) > 400:
+        return ""
+    return _clean_quote(lead)
+
+
+def _icu_criterion_note(diagnostic: DiagnosticSchema, req: TriageRequest, corpus: dict | None = None) -> None:
+    """ICU/HDU chosen while the condition's KKM source reserves it for a state
+    this patient is not recorded to be in: say so, quoting the criterion.
+    Never lowers the destination - the more intensive choice is the safe
+    error, and the treating team decides.
+
+    2026-11-16 (dengue, 6 y, compensated shock): ICU/HDU, beside the CPG's
+    "Those with prolonged and/or decompensated shock should be admitted to the
+    high-dependency or intensive care unit"; compensated shock is close
+    monitoring by senior staff in a hospital with paediatricians."""
+    current = str(getattr(diagnostic.disposition, "value", diagnostic.disposition))
+    if current != "ADMIT_ICU_HDU" or "[Disposition raised" in (diagnostic.disposition_justification or ""):
+        return
+    cs = _cards_for(diagnostic, req)
+    if not cs:
+        return
+    state = _patient_state(req)
+    icu = [i for c in cs for i in c.of("admission")
+           if cards._ICU.search(i.quote) and i.when
+           and (not i.population or cards._population_fits(i.population, req.age, bool(req.pregnant)))
+           and population.allowed({"cpg_title": i.title}, req.age)]
+    if not icu or any(cards.state_hit(i.when, state) for i in icu):
+        return
+    item = min(icu, key=lambda i: (i.external, not i.core, len(i.quote)))
+    lead = _lead_in(item, corpus)
+    note = (f"[For information: {item.where} reserves high-dependency / intensive care for "
+            f"{' or '.join(item.when)}: \"{item.quote}\" The recorded findings do not show "
+            f"{'it' if len(item.when) == 1 else 'any of these'}."
+            + (f" The same passage, just before it: \"{lead}\"" if lead else "")
+            + " ICU/HDU is kept as the more cautious choice; the treating team decides the level of care.]")
+    diagnostic.disposition_justification = f"{diagnostic.disposition_justification} {note}".strip()
+    log.info("DISPOSITION  %s", note)
+
+
 def _check_redirection(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
     """Flag a triage-away that the Selangor redirection policy forbids.
 
@@ -2155,12 +2654,19 @@ def _check_urgency_sanity(diagnostic: DiagnosticSchema, req: TriageRequest) -> N
 
 # ---------------------------------------------------- completeness of answer
 def _answer_text(diagnostic: DiagnosticSchema) -> str:
-    """Everything the model wrote that a completeness element can be found in."""
+    """Everything the report says that a completeness element can be found in,
+    one plan row per line (cards.unmet reads timing row by row).
+
+    A row added from a guideline sentence carries that sentence: it is printed
+    under the row as the instruction. 2026-11-16 01:43: "Early fresh blood if
+    HCT low in shock" was added as action 7 and, in the same report, listed as
+    "Not addressed" - its terms (fresh wb, prbcs, transfuse) were in the quote,
+    not in the short label, and this read only the label."""
     return " \n".join(
         [diagnostic.triage_rationale or "",
          getattr(diagnostic.primary_diagnosis, "reasoning", "") or ""]
-        + [f"{a.action} {a.timeframe}" for a in diagnostic.immediate_actions]
-        + [f"{x.test} {x.rationale}" for x in diagnostic.investigations]
+        + [f"{a.action} {a.timeframe} {a.source_quote or ''}".rstrip() for a in diagnostic.immediate_actions]
+        + [f"{x.test} {x.rationale} {x.source_quote or ''}".rstrip() for x in diagnostic.investigations]
         + [" ".join(str(getattr(d, f, "") or "") for f in
                     ("drug_name", "indication", "adult_dose", "paediatric_dose",
                      "route", "cautions"))
@@ -2210,10 +2716,17 @@ def _patient_state(req: TriageRequest) -> str:
         bits.append("reduced consciousness altered consciousness")
         if v.gcs <= 8:
             bits.append("unconscious coma")
-    poor_perfusion = req.perfusion is not None and req.perfusion.name in (
-        "WEAK_PULSES", "COLD_OR_CYANOSED", "ABSENT_RADIAL")
-    if poor_perfusion or (hypotensive and v.heart_rate is not None and v.heart_rate > 100):
+    # One reading of shock for the whole engine (mts_complaints.shock_evidence):
+    # until 2026-11-15 this asked for weak pulses, cold or absent radial - so a
+    # child with CRT > 2 s, cold peripheries, HR 148 and oliguria was not "in
+    # shock" for the condition cards, and their shock-only items never applied.
+    if mts_complaints.shock_evidence(req.age, v, req.observations(),
+                                     focus.strip_negated(_intake_text(req))):
         bits.append("shock haemodynamically unstable")
+        # The grade, in the words the guidelines condition on: the Paediatric
+        # Protocols' "severe dengue with compensated shock" fluid regimen never
+        # applied to a shocked child whose state said only "shock" (2026-11-16).
+        bits.append("decompensated shock hypotensive shock" if hypotensive else "compensated shock")
     if (v.pain_score or 0) >= 7:
         bits.append("severe pain")
     if req.egfr is not None and req.egfr < 60:
@@ -2233,7 +2746,7 @@ def _cards_for(diagnostic: DiagnosticSchema, req: TriageRequest) -> list:
     if primary.lower() in _NO_DIAGNOSIS:
         return []
     card = cards.lookup(primary, req.age, bool(req.pregnant))
-    return cards.lineage(card, req.age, bool(req.pregnant)) if card else []
+    return cards.lineage(card, req.age, bool(req.pregnant), diagnosis=primary) if card else []
 
 
 @dataclass
@@ -2273,6 +2786,23 @@ def _card_context(corpus: dict | None):
     return around
 
 
+def _quote_key(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def _plan_quotes(diagnostic: DiagnosticSchema) -> list[str]:
+    """The guideline sentences already printed in the plan, as match keys."""
+    rows = list(diagnostic.immediate_actions) + list(diagnostic.investigations)
+    return [k for k in (_quote_key(r.source_quote) for r in rows if r.source_quote) if len(k) >= 20]
+
+
+def _in_plan(quote: str, plan_quotes: list[str]) -> bool:
+    """The plan already prints this guideline sentence (or one containing it):
+    whatever the item says is in front of the reader, so it is never a gap."""
+    k = _quote_key(quote)
+    return len(k) >= 20 and any(k in p or p in k for p in plan_quotes)
+
+
 def _other_subtype(primary: str, text: str) -> bool:
     """`text` is about the exclusive sibling of an UNAMBIGUOUS primary subtype
     (a UA/NSTEMI risk score for a STEMI)."""
@@ -2294,15 +2824,37 @@ def _gaps(req: TriageRequest, diagnostic: DiagnosticSchema, corpus: dict | None 
     if not cs:
         return label, out
     name = cs[0].name
+    state = _patient_state(req)
+    primary = str(diagnostic.primary_diagnosis.condition or "")
+    # A one-off test already done at triage is addressed: the dengue child's
+    # CBG of 4.8 was listed as a missing "blood glucose" (2026-11-16).
+    done = " ".join(t for t, ok in (("capillary blood glucose", req.vitals.capillary_blood_glucose is not None),
+                                    ("ecg", bool(req.ecg_findings))) if ok)
+    printed = _plan_quotes(diagnostic)
+    open_items = [i for i in cards.gaps(cs, f"{_answer_text(diagnostic)} {done}", state, req.age,
+                                        bool(req.pregnant), context=_card_context(corpus))
+                  if not _other_subtype(primary, f"{i.label} {i.quote}") and not _in_plan(i.quote, printed)]
+    # A hand element with no sentence of its own for THIS patient borrows the
+    # card item it names. 2026-11-16: "Weight-based fluid resuscitation" for a
+    # 6-year-old found no quote (its search is built around the adult CPG) and
+    # suppressed the card's "NS/RL 10 - 20 ml/kg over 1 hr" (Paediatric
+    # Protocols p549) as already named - so the plan was left with no fluid.
+    borrowed: set[str] = set()
+    for g in out:
+        if corpus is None or _gap_quote(label, g, corpus, req.age, state)[0]:
+            continue
+        lend = next((i for i in open_items if (i.chunk_id + i.quote[:40]) not in borrowed
+                     and cards.present(i, f"{g.element} {g.why}")), None)
+        if lend is not None:
+            g.item = lend
+            borrowed.add(lend.chunk_id + lend.quote[:40])
     # Both, not either: on 2026-10-01 the shocked-STEMI answer satisfied the
     # hand ACS checklist, so the card's anticoagulant, investigations and
     # monitoring were never checked. A card item already named by a hand gap
     # is not listed twice.
     named = " ".join(f"{g.element} {g.why}" for g in hand)
-    primary = str(diagnostic.primary_diagnosis.condition or "")
-    items = [i for i in cards.gaps(cs, _answer_text(diagnostic), _patient_state(req), req.age,
-                                   bool(req.pregnant), context=_card_context(corpus))
-             if not cards.present(i, named) and not _other_subtype(primary, f"{i.label} {i.quote}")]
+    items = [i for i in open_items if not cards.present(i, named)
+             and (i.chunk_id + i.quote[:40]) not in borrowed]
     return label or name, out + [_Gap(name, i.label[:1].upper() + i.label[1:],
                        f"{cards.ELEMENT_LABEL[i.element].capitalize()} for {name}"
                        + (f" (applies because: {', '.join(i.when)})" if i.when else "")
@@ -2343,9 +2895,59 @@ def _kkm_covered(diagnostic: DiagnosticSchema, req: TriageRequest) -> set[str]:
     return out
 
 
-def _state_knowledge_gaps(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
+# Where each card element is usually written, as headings or stock phrases.
+# Used only to CHECK a "none found" before printing it.
+_ELEMENT_EVIDENCE = {
+    "red_flag": r"\bwarning signs?\b|\bred flags?\b|\bdanger signs?\b|\balarm(?:ing)? (?:signs|features|symptoms)\b|"
+                r"\bwarning features\b",
+    "admission": r"\badmission criteria\b|\bcriteria for (?:hospital |icu |picu |hdu )?admission\b|"
+                 r"\bindications? for (?:hospital |icu |picu |hdu )?admission\b|\bshould be admitted\b|"
+                 r"\brequires? (?:hospital )?admission\b|\bbe referred to (?:the )?(?:picu|icu|hdu|hospital)\b|"
+                 r"\bcriteria for (?:picu|icu|hdu|intensive care)\b",
+    "monitoring": r"\bmonitor(?:ing|ed)? (?:of |the )?(?:vital|urine|hct|haematocrit|blood|heart|fluid|glucose)\w*",
+    "investigation": r"\binvestigations?\b[^.]{0,40}\b(?:include|should|are)\b",
+    "referral": r"\brefer(?:ral)? (?:to|criteria)\b",
+    "treatment": r"\btreatment (?:of|for|is)\b",
+}
+
+
+def _corpus_element_quote(element: str, documents: list[str], corpus: dict | None, req: TriageRequest,
+                          in_play: set[str]) -> tuple[str, str] | None:
+    """A sentence in the condition's own documents that states `element` -
+    found by its stock headings, population-filtered, never from a chapter
+    about another condition."""
+    rx = _ELEMENT_EVIDENCE.get(element)
+    if not rx or not corpus or not documents:
+        return None
+    pattern = re.compile(rx, re.I)
+    wanted = {d.lower() for d in documents}
+    for text, meta in zip(corpus["docs"], corpus["metas"]):
+        if str(meta.get("cpg_title", "")).lower() not in wanted:
+            continue
+        if meta.get("doc_type") not in config.CLINICAL_DOC_TYPES or not population.allowed(meta, req.age):
+            continue
+        if distill.is_bibliography(text) or topic.judge(meta, text, in_play).status == topic.OFF:
+            continue
+        flat = re.sub(r"\s+", " ", _clean_quote(text))
+        m = pattern.search(flat)
+        if not m:
+            continue
+        sent = complications.quote_around(flat, m)
+        if distill.is_citation(sent) or len(sent) < 25:
+            continue
+        return sent, topic.where(meta)
+    return None
+
+
+def _state_knowledge_gaps(diagnostic: DiagnosticSchema, req: TriageRequest, corpus: dict | None = None) -> None:
     """Plan A2: where KKM is silent, SAY so - with verified links - instead of
-    letting the model fill the gap or importing a foreign guideline."""
+    letting the model fill the gap or importing a foreign guideline.
+
+    2026-11-15: "No red flags for dengue shock were found ... No admission
+    criteria" - beside a CPG that prints both. The extraction had filed them
+    under the Dengue Fever card, which the narrow card never reached. Before a
+    "none found" is printed, the condition's own documents are searched for
+    the element's stock headings; a hit is quoted instead."""
     primary = str(diagnostic.primary_diagnosis.condition or "").strip()
     if not config.CARDS or primary.lower() in _NO_DIAGNOSIS:
         return
@@ -2365,13 +2967,24 @@ def _state_knowledge_gaps(diagnostic: DiagnosticSchema, req: TriageRequest) -> N
     # Worded as what the automated extraction FOUND, never as what KKM says:
     # run of 2026-10-01 told an ACS reader "no indexed KKM document states red
     # flags" - the ACS CPG does; the extraction had missed them.
-    docs = "; ".join(cs[0].documents[:2])
+    documents = list(dict.fromkeys(d for c in cs for d in c.documents))
+    docs = "; ".join(documents[:2])
     covered = _kkm_covered(diagnostic, req)
+    in_play = _treatment_play(diagnostic, req) if corpus else set()
     for el in cards.silent_elements(cs):
         # Never "none found" beside KKM quotes for the same thing: the
         # rhabdomyolysis report of 2026-10-01 said no red flags were found
         # while showing two red flags quoted from KKM documents.
         if el in covered:
+            continue
+        hit = _corpus_element_quote(el, documents, corpus, req, in_play)
+        if hit is not None:
+            quote, where = hit
+            diagnostic.knowledge_gaps.append(KnowledgeGap(
+                element=el,
+                statement=(f"The automated extraction holds no {cards.ELEMENT_LABEL[el]} for {cs[0].name}, but "
+                           f"{where} states: \"{quote[:320]}\" Read that section of the guideline."),
+                references=[]))
             continue
         diagnostic.knowledge_gaps.append(KnowledgeGap(
             element=el,
@@ -2391,13 +3004,24 @@ def _check_completeness(
     label, gaps = _gaps(req, diagnostic, corpus)
     if not gaps:
         return
-    diagnostic.completeness_gaps = []
     state = _patient_state(req)
+    printed = _plan_quotes(diagnostic)
+    found: list[tuple[_Gap, str, str]] = []
     for g in gaps:
         if g.item is not None:
             quote, where = g.item.quote, g.item.where
         else:
             quote, where = _gap_quote(label, g, corpus, req.age, state) if corpus else ("", "")
+        # The sentence that answers this element is already printed in the
+        # plan (the gap pass added it): never "not addressed" beside it.
+        if quote and _in_plan(quote, printed):
+            continue
+        found.append((g, quote, where))
+    gaps = [g for g, _, _ in found]
+    if not gaps:
+        return
+    diagnostic.completeness_gaps = []
+    for g, quote, where in found:
         diagnostic.completeness_gaps.append(CompletenessGap(
             element=g.element, why=g.why, guideline=g.guideline, quote=quote, quote_source=where))
     note = (
@@ -2427,7 +3051,7 @@ _RECOMMENDS = re.compile(
 
 _INSTRUCTION = re.compile(
     r"\b(?:give|giving|administer\w*|start|initiate|commence|consider|perform|repeat|monitor\w*|use|check|"
-    r"send|obtain|refer|admit|treat|insert|apply|should|must|recommended|undergo|titrate)\b", re.I)
+    r"send|obtain|refer|admit|treat|insert|apply|should|must|recommended|undergo|titrate|secure|establish|stabili[sz]e|resuscitate|transfuse|prepare|measured?|(?:re-?)?assess\w*)\b", re.I)
 
 
 _FOREIGN_BODY = re.compile(
@@ -2658,6 +3282,150 @@ _EXCLUSIVE = (
 )
 
 
+# Cause qualifiers of a shock / hypoxia / hypotension state, and what in a
+# working diagnosis already explains that cause.
+_CAUSES = (
+    (re.compile(r"\bcardiogenic\b", re.I),
+     re.compile(r"coronary|\bstemi\b|\bnstemi\b|\bmi\b|\bacs\b|myocard|infarct|heart failure|cardiomyopath|"
+                r"arrhythm|tamponade|cardiac", re.I)),
+    (re.compile(r"\bseptic\b|\bsepsis\b|\binfect", re.I),
+     re.compile(r"sepsis|septic|infect|pneumonia|meningitis|cellulitis|\buti\b|pyelonephritis|abscess|"
+                r"peritonitis|cholangitis", re.I)),
+    (re.compile(r"\bhypovola?emic\b|\bhaemorrhagic\b|\bhemorrhagic\b", re.I),
+     re.compile(r"ha?emorrh|bleed|dehydrat|gastroenteritis|dengue|burn|trauma|plasma leak|diarrh", re.I)),
+    (re.compile(r"\banaphylactic\b", re.I), re.compile(r"anaphyla|allerg", re.I)),
+    (re.compile(r"\bobstructive\b", re.I), re.compile(r"embol|tamponade|pneumothorax", re.I)),
+    (re.compile(r"\bneurogenic\b", re.I), re.compile(r"spinal", re.I)),
+)
+
+
+def _measured_findings(req: TriageRequest) -> dict[str, bool]:
+    """label -> present, for the _STATE_CONTRADICTIONS findings a recorded
+    vital sign settles. Absent from the dict when the vital was not taken."""
+    v = req.vitals
+    out: dict[str, bool] = {}
+    if v.temperature is not None:
+        out["fever"] = v.temperature >= 38.0
+    if v.spo2 is not None:
+        out["hypoxia"] = v.spo2 < 94
+    if v.heart_rate is not None:
+        out["tachycardia"] = mts_complaints._tachycardic(req.age, v.heart_rate)
+    return out
+
+
+# The other direction: a finding the report ASSERTS that the measurement
+# contradicts. 2026-11-16 01:43: "meets Level 2 criteria due to hypotension
+# (SBP 82 mmHg)" for a 6-year-old - 82 is not below 70 + 2 x 6 = 82 (APLS), nor
+# the Paediatric Protocols' 5th centile (77). The child had compensated shock;
+# the word "hypotension" names the decompensated grade the CPGs treat as more
+# urgent, with a different fluid regimen.
+_CLAIMED = (
+    ("hypotension", re.compile(r"\bhypotensi\w*", re.I)),
+    ("hypoxia", re.compile(r"\bhypox\w*|\bdesaturat\w*", re.I)),
+    ("tachycardia", re.compile(r"\btachycardi\w*", re.I)),
+    ("bradycardia", re.compile(r"\bbradycardi\w*", re.I)),
+)
+# Words before a finding, in its clause, that make it something other than a
+# statement about this patient now: negated, at risk, conditional, to watch for.
+_NOT_ASSERTED = re.compile(
+    r"\b(?:no|not|without|absence of|absent|risk|risks|if|unless|may|might|could|would|can|prevent\w*|"
+    r"avoid\w*|impending|develop\w*|progress\w*|watch\w*|monitor\w*|exclude\w*|rule out|ruled out|"
+    r"until|later|worsen\w*|leads? to|lead\w* to|cause\w*|before|potential|possible|threatened)\b", re.I)
+
+
+def _bradycardic(age: float, hr: float | None) -> bool:
+    if hr is None:
+        return False
+    if age >= config.PAEDIATRIC_AGE_YEARS:
+        return hr < 50
+    band = mts_table._paed_band("HR", age)
+    lower = min(lo for lo, hi in mts_table._PAED_RANGES["HR"][band][4] if lo is not None)
+    return hr < lower
+
+
+def _measured_against(label: str, req: TriageRequest) -> str:
+    """Why the measured vitals say this patient does NOT have `label` now, or
+    "" when they do, or were not taken."""
+    v = req.vitals
+    if label == "hypotension" and v.systolic_bp is not None:
+        limit = mts_complaints.hypotension_threshold(req.age)
+        if v.systolic_bp >= limit:
+            basis = "APLS 70 + 2 x age" if 1 <= req.age <= 10 else "APLS"
+            return (f"SBP {v.systolic_bp:g} mmHg is not below {limit:g} mmHg, the hypotension threshold for "
+                    f"age {req.age:g} ({basis})")
+    if label == "hypoxia" and v.spo2 is not None and v.spo2 >= 94:
+        return f"SpO2 {v.spo2:g}% is not below 94%"
+    if label == "tachycardia" and v.heart_rate is not None and not mts_complaints._tachycardic(req.age, v.heart_rate):
+        return f"HR {v.heart_rate:g} is within the normal range for age {req.age:g}"
+    if label == "bradycardia" and v.heart_rate is not None and not _bradycardic(req.age, v.heart_rate):
+        return f"HR {v.heart_rate:g} is not slow for age {req.age:g}"
+    return ""
+
+
+# ... or after it: "tachycardia absent", "hypoxia not present".
+_DENIED_AFTER = re.compile(r"^\W{0,3}(?:is |was |are |were )?(?:absent|not\b|none\b|negative|ruled out|excluded|"
+                           r"resolved|unlikely|nil\b)", re.I)
+
+
+def _asserted(rx: re.Pattern, text: str) -> str | None:
+    """The first wording of a finding the text states as present now."""
+    for clause in re.split(r"[.;:\n]", text or ""):
+        for m in rx.finditer(clause):
+            if _NOT_ASSERTED.search(clause[max(0, m.start() - 50):m.start()]):
+                continue
+            if _DENIED_AFTER.search(clause[m.end():m.end() + 30]):
+                continue
+            return m.group(0)
+    return None
+
+
+def _check_claimed_findings(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
+    """A finding the report asserts that the recorded vitals contradict:
+    named in the consistency warning, and corrected beside the sentence that
+    asserts it. Advisory - the level and plan are decided elsewhere, from the
+    measurements."""
+    fields = (("triage rationale", "triage_rationale", diagnostic),
+              ("diagnostic reasoning", "reasoning", diagnostic.primary_diagnosis),
+              ("disposition justification", "disposition_justification", diagnostic))
+    shocked = mts_complaints.shock_evidence(req.age, req.vitals, req.observations(),
+                                            focus.strip_negated(_intake_text(req)))
+    found: dict[str, tuple[str, list[str]]] = {}  # label -> (why, where it is said)
+    for where, attr, obj in fields:
+        text = str(getattr(obj, attr, "") or "")
+        # The model's words only: the bracketed notes are the system's own
+        # (the ICU note quotes "hypotensive shock" as a criterion).
+        own = re.sub(r"\[[^\]]*\]", " ", text)
+        fixes: list[str] = []
+        for label, rx in _CLAIMED:
+            said = _asserted(rx, own)
+            if not said:
+                continue
+            why = _measured_against(label, req)
+            if not why:
+                continue
+            if label == "hypotension" and shocked:
+                why += " - with the recorded perfusion signs this is compensated shock, not hypotensive shock"
+            found.setdefault(label, (why, []))[1].append(f"{where} (\"{said}\")")
+            fixes.append(f"\"{said}\" is not what was measured: {why}")
+        if fixes:
+            setattr(obj, attr, f"{text} [System Guardrail: {'; '.join(fixes)}.]")
+    notes = [f"the {' and '.join(places)} assert{'s' if len(places) == 1 else ''} {label}, but {why}"
+             for label, (why, places) in found.items()]
+    if notes:
+        note = "NOT AS MEASURED - " + "; ".join(notes) + "."
+        diagnostic.consistency_warning = f"{diagnostic.consistency_warning} {note}".strip()
+        log.warning("GROUNDING  %s", note)
+
+
+def _other_cause(differential: str, primary: str) -> bool:
+    """The differential names a cause of the state that the working diagnosis
+    does not already explain."""
+    for cause, explained in _CAUSES:
+        if cause.search(differential):
+            return not explained.search(primary)
+    return False
+
+
 def _check_finding_consistency(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
     """G7 + G8: statements that contradict the recorded findings, lean on an
     examination finding nobody recorded, or name two exclusive subtypes of the
@@ -2669,10 +3437,17 @@ def _check_finding_consistency(diagnostic: DiagnosticSchema, req: TriageRequest)
                for dd in diagnostic.differential_diagnoses]
               + [("diagnostic reasoning", str(diagnostic.primary_diagnosis.reasoning or "")),
                  ("triage rationale", str(diagnostic.triage_rationale or ""))])
+    measured = _measured_findings(req)
     for where, text in claims:
         for rx, states, label in _STATE_CONTRADICTIONS:
             m = re.search(rx, text, re.I)
-            if m and cards.state_hit(states, state):
+            if not m:
+                continue
+            # A finding a vital sign MEASURES is judged by the measurement:
+            # "afebrile" beside 37.2 C is true now, whatever the history says
+            # (2026-11-16: flagged because the complaint read "Day 5 of fever").
+            hit = measured[label] if label in measured else cards.state_hit(states, state)
+            if hit:
                 notes.append(f"the {where} says \"{m.group(0)}\" but the recorded findings show {label}")
         if where.startswith("differential") and _ABSENCE.search(text):
             for label, rx in _EXAM_FINDINGS:
@@ -2685,10 +3460,17 @@ def _check_finding_consistency(diagnostic: DiagnosticSchema, req: TriageRequest)
     # shock - presence of hypotension and signs of shock", 2026-10-01) is the
     # patient's condition, not an alternative to exclude.
     kept_dd = []
+    primary_text = str(diagnostic.primary_diagnosis.condition or "")
     for dd in diagnostic.differential_diagnoses:
         cond = str(dd.condition or "")
         hit = next((s for s in ("shock", "hypotension", "hypoxia", "sepsis") if re.search(rf"\b{s}", cond, re.I)
                     and cards.state_hit((s,), state)), None)
+        # A differential naming a different CAUSE of that state is a real
+        # alternative: "Septic Shock" beside dengue shock (co-infection is in
+        # the dengue CPG's refractory-shock list), unlike "Cardiogenic shock"
+        # beside a STEMI, which is the same process (2026-11-16).
+        if hit and _other_cause(cond, primary_text):
+            hit = None
         if hit:
             notes.append(f"'{cond}' is listed as a differential, but the recorded findings show {hit} - it is "
                          "this patient's current state, to be managed, not an alternative to exclude")
@@ -2819,11 +3601,84 @@ def _dedupe_plan(diagnostic: DiagnosticSchema) -> None:
         if key and key in seen:
             dropped.append(a.action)
             continue
+        # The same weight-based fluid regimen twice reads as two boluses
+        # (2026-11-16: "NS/Hartmann's/RL 10 - 20 ml/kg" and, added from source,
+        # "NS/RL 10-20 ml/kg over 1h"). The first keeps the place and borrows
+        # the source quote it lacked.
+        text = f"{a.action} {a.source_quote}"
+        twin = next((b for b in actions if _FLUID_WORD.search(text) and _FLUID_WORD.search(
+            f"{b.action} {b.source_quote}") and _regimen_in_plan(text, [_quantities(f"{b.action} {b.source_quote}")])),
+            None)
+        if twin is not None:
+            if not twin.source_quote and a.source_quote:
+                twin.source_quote, twin.source_where = a.source_quote, a.source_where
+            dropped.append(a.action)
+            continue
         seen.add(key)
         actions.append(a)
     diagnostic.immediate_actions = actions
     if dropped:
         log.info("Deduplicated plan rows: %s", "; ".join(dropped))
+
+
+# A sample that is the BASELINE for an intervention must be taken before it:
+# the dengue CPG's "obtain a reference hct before starting iv fluid therapy",
+# and blood cultures before the first antibiotic dose.
+_SAMPLE_BEFORE = (
+    (re.compile(r"\b(?:hct|ha?ematocrit)\b|cross[- ]?match|\bgxm\b|group and (?:cross|match)", re.I),
+     re.compile(r"\bbolus\w*|crystalloid|normal saline|\bsaline\b|hartmann|ringer|fluid resuscitation|"
+                r"\btransfus\w*|\bcolloid\w*|fresh (?:whole )?blood|packed (?:red )?cells|\bprbc\b|"
+                r"\d+(?:\s*-\s*\d+)?\s*ml\s*/\s*kg", re.I)),
+    (re.compile(r"\bblood cultures?\b", re.I),
+     re.compile(r"antibiotic|ceftriaxone|cefotaxime|penicillin|meropenem|piperacillin|ampicillin|gentamicin|"
+                r"vancomycin|amoxicillin|co-?amoxiclav|cloxacillin|metronidazole", re.I)),
+)
+_AIRWAY_FIRST = re.compile(r"\boxygen\b|\bairway\b|\bhigh[- ]flow\b", re.I)
+_RESUS_FIRST = re.compile(r"\bcpr\b|chest compression|defibrillat|cardioversion|intubat|bag[- ]valve|\bbvm\b", re.I)
+_IF_WORD = re.compile(r"\bif\b|\bwhen\b|\bunless\b", re.I)
+
+
+def _order_actions(diagnostic: DiagnosticSchema) -> None:
+    """Two ordering rules, nothing else - the model's sequence is otherwise
+    kept:
+
+      - an unconditional oxygen / airway step added from source goes first
+        (after any CPR, defibrillation or intubation step): it was appended
+        last on 2026-11-16, under the fluids, for a shocked child;
+      - a baseline sample goes before the intervention it is the baseline
+        for: "Obtain reference haematocrit (HCT) and blood for cross match"
+        sat below the bolus it must precede."""
+    acts = list(diagnostic.immediate_actions)
+    moved: list[str] = []
+    for a in [x for x in acts if x.origin == "source" and _AIRWAY_FIRST.search(x.action or "")
+              and not _IF_WORD.search(x.action or "")]:
+        acts.remove(a)
+        pos = 0
+        while pos < len(acts) and _RESUS_FIRST.search(acts[pos].action or ""):
+            pos += 1
+        acts.insert(pos, a)
+        moved.append(f"'{a.action[:50]}' first (airway and breathing)")
+    for sample_rx, inter_rx in _SAMPLE_BEFORE:
+        for _ in range(len(acts)):
+            swap = None
+            for i, a in enumerate(acts):
+                t = a.action or ""
+                # "... if HCT low" is a conditional treatment, not a sample.
+                if sample_rx.search(t) and not inter_rx.search(t) and not _IF_WORD.search(t):
+                    j = next((k for k in range(i) if inter_rx.search(acts[k].action or "")
+                              and not sample_rx.search(acts[k].action or "")), None)
+                    if j is not None:
+                        swap = (i, j)
+                        break
+            if swap is None:
+                break
+            i, j = swap
+            a = acts.pop(i)
+            acts.insert(j, a)
+            moved.append(f"'{a.action[:50]}' before '{acts[j + 1].action[:40]}' (baseline sample first)")
+    if moved:
+        diagnostic.immediate_actions = acts
+        log.info("Action order: %s", "; ".join(moved))
 
 
 def _renumber_actions(diagnostic: DiagnosticSchema) -> None:
@@ -3053,11 +3908,20 @@ _DOSE_IN_TEXT = re.compile(
     r"(?:mcg|microgram|mg|g|ml|units?|iu)\b(?:\s*/\s*kg)?", re.IGNORECASE)
 
 
-def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = "") -> tuple[str, str]:
+def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = "",
+                       paediatric: bool | None = None) -> tuple[str, str]:
     """A verbatim sentence from the retrieved guideline that names this drug AND
     a dose. FUKKM carries general dosing; an indication-specific loading dose
     lives only in the CPG, so aspirin 300mg in ACS can be verified from nowhere
-    else."""
+    else.
+
+    2026-11-15: the dengue CPG writes "Acetaminophen (paracetamol) may be used
+    for the treatment of fever and pain. ... The recommended dose is 10
+    mg/kg/dose, not more than 3 - 4 times in 24 hours in children." - the drug
+    in one sentence, the dose two sentences on. A sentence and the two after
+    it are read as one window now. For a child, a window that speaks of
+    children or doses per kg is preferred; for an adult, one that does not
+    speak only of children."""
     clinical = set(config.CLINICAL_DOC_TYPES) | {config.DOC_TYPE_TRIAGE}
     if _FLUID_DRUG.search(drug_name or ""):
         # F3: a fluid regimen names "isotonic fluids" or "NS / LR", rarely the
@@ -3084,18 +3948,54 @@ def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = ""
     if not aliases:
         return "", ""
     pattern = _alias_pattern(aliases)
-    for chunk in chunks:
+    best: tuple[tuple, str, str] | None = None
+    for order, chunk in enumerate(chunks):
         if chunk.metadata.get("doc_type") not in clinical:
             continue
-        for sentence in re.split(r"(?<=[.;])\s+|\n", chunk.text or ""):
-            text = re.sub(r"\s+", " ", sentence).strip()
-            if len(text) < 12 or len(text) > 320:
+        flat = re.sub(r"\s+", " ", _clean_quote(chunk.text or ""))
+        sents = [s.strip() for s in re.split(r"(?<=[.;])\s+(?=[A-Z•\-])", flat) if s.strip()]
+        for i, first in enumerate(sents):
+            if not pattern.search(first):
                 continue
-            if pattern.search(text) and _DOSE_IN_TEXT.search(text) and not cards.purpose_mismatch(text, stated):
+            for width in (1, 2, 3):
+                text = " ".join(sents[i:i + width])
+                if len(text) > 420:
+                    break
+                dose_part = " ".join(sents[i + 1:i + width]) if width > 1 else text
+                if not (_DOSE_IN_TEXT.search(dose_part) or _DOSE_IN_TEXT.search(text)):
+                    continue
+                # A later sentence must be the same drug's dose, not another
+                # drug's: it may name no other formulary drug.
+                if width > 1 and any(m.lower() not in aliases for m in formulary.mentioned(dose_part)):
+                    break
+                if len(text) < 12 or cards.purpose_mismatch(text, stated):
+                    break
+                child_words = bool(re.search(r"\bchild|paediatric|pediatric|infant|/\s*kg", text, re.I))
+                adult_only = bool(re.search(r"\badult", text, re.I)) and not child_words
+                fit = (child_words and not adult_only) if paediatric else not (child_words and not
+                                                                              re.search(r"\badult", text, re.I))
+                score = (0 if (paediatric is None or fit) else 1, width, order)
                 page = chunk.metadata.get("page_number")
                 title = str(chunk.metadata.get("cpg_title", "") or "")
-                return _clean_quote(text), f"{title} p{page}" if page else title
-    return "", ""
+                if best is None or score < best[0]:
+                    best = (score, text, f"{title} p{page}" if page else title)
+                break
+    return (best[1], best[2]) if best else ("", "")
+
+
+def _clip(text: str, n: int) -> str:
+    """At most n characters, cut at a word boundary, marked with an ellipsis."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0].rstrip(" ,;:/")
+    return cut + "..."
+
+
+def _sentence(text: str) -> str:
+    """One closing full stop, never two ("allows at most 4.." on 2026-11-16)."""
+    t = (text or "").strip()
+    return t if t.endswith((".", "...", "?", "!")) else t + "."
 
 
 def _check_dosing(
@@ -3117,11 +4017,9 @@ def _check_dosing(
     primary = str(diagnostic.primary_diagnosis.condition or "").strip()
 
     for drug in diagnostic.drug_recommendations:
-        stated = str((drug.paediatric_dose if paediatric else drug.adult_dose) or "").strip()
-        if not stated:
-            stated = str(drug.adult_dose or drug.paediatric_dose or "").strip()
+        stated = _stated_dose(drug, req)
 
-        match = formulary.lookup(str(drug.drug_name or ""), str(drug.route or ""), stated)
+        match = _formulary_for(drug, req)
         sources: list[tuple[str, str]] = []
         if match:
             # EVERY formulation, not just the selected one: strengths differ and
@@ -3133,31 +4031,78 @@ def _check_dosing(
 
         purpose = " ".join(str(getattr(drug, f, "") or "") for f in ("indication", "adult_dose", "paediatric_dose",
                                                                       "frequency", "duration"))
-        cpg_text, cpg_ref = _cpg_dose_sentence(str(drug.drug_name or ""), chunks, purpose)
+        cpg_text, cpg_ref = _cpg_dose_sentence(str(drug.drug_name or ""), chunks, purpose, paediatric)
         if not cpg_text and cs:
             # The diagnosis's card may hold the regimen even when the page with
             # it was not retrieved.
             hit = cards.has_dose(cs, _drug_aliases(str(drug.drug_name or "")) | {
-                str(drug.drug_name or "").lower()}, purpose)
+                str(drug.drug_name or "").lower()}, purpose, age=req.age)
             if hit is not None:
                 cpg_text, cpg_ref = hit.quote, hit.where
         if cpg_text:
             sources.append((cpg_ref or "CPG", cpg_text))
             drug.dose_source_cpg = f"{cpg_text}  [{cpg_ref}]"
 
-        verdict = dosing.check(stated, sources, req.weight_kg, paediatric)
+        verdict = dosing.check(stated, sources, req.weight_kg, paediatric, age=req.age)
+        # The verdict's own formulation is the one shown: a dose verified
+        # against the syrup must not print the tablet's adult line.
+        if match and verdict.matched_source.startswith("FUKKM "):
+            used = next((e for e in match.entries if f"FUKKM {e.fukkm_no}" == verdict.matched_source), None)
+            if used is not None:
+                drug.dose_source_fukkm = f"{_clean_quote(used.dosage)}  [{used.citation}]"
+        # 2026-11-15: the condition's guideline dose OUTRANKS the formulary's
+        # general range. "240 - 480 mg" was VERIFIED against FUKKM's 6 - 12 year
+        # band while the dengue CPG gives 10 mg/kg/dose (200 mg at 20 kg) -
+        # "the dose in dengue needs to be adjusted since there is theoretical
+        # risk of liver injury".
+        problems: list[tuple[str, str]] = []
+        if verdict.status in (dosing.EXCEEDS_MAXIMUM, dosing.DIFFERS_FROM_SOURCE):
+            problems.append((verdict.status, verdict.detail))
+        if cpg_text:
+            over = dosing.above(stated, cpg_text, req.weight_kg, paediatric, req.age)
+            if over:
+                problems.append((dosing.EXCEEDS_GUIDELINE,
+                                 f"{over} for this condition [{cpg_ref}]: \"{_clip(cpg_text, 260)}\". The guideline's "
+                                 "dose for the diagnosis outranks the formulary's general range."))
+        # Frequency (the 2026-10-09 ACS review: enoxaparin OD was "verified"
+        # against a twice-daily regimen because only the amount was read).
+        freq_note = _frequency_check(drug, sources, verdict.matched_source, cpg_text, paediatric, req.age)
+        if freq_note:
+            problems.append(freq_note)
+        if problems:
+            rank = [dosing.EXCEEDS_GUIDELINE, dosing.EXCEEDS_MAXIMUM, dosing.DIFFERS_FROM_SOURCE]
+            worst = min((s for s, _ in problems), key=rank.index)
+            # A verified AMOUNT stays named, so the reader sees which part is wrong.
+            prefix = f"Amount matches {verdict.matched_source}; " if verdict.status == dosing.VERIFIED else ""
+            verdict = dosing.Verdict(worst, prefix + " ".join(_sentence(t) for _, t in problems),
+                                     verdict.matched_source)
+        # A dose flagged as wrong also says what the right one is, worked out
+        # from the source that outranks it (the guideline for this condition,
+        # else the formulary line it was matched to) - never invented.
+        if verdict.status != dosing.VERIFIED and req.weight_kg:
+            kinds = {q.kind for q in dosing.parse(stated)}
+            kind = kinds.pop() if len(kinds) == 1 else None
+            matched_text = next((raw for label, raw in sources if label == verdict.matched_source), "")
+            for raw, ref in ((cpg_text, cpg_ref), (matched_text, verdict.matched_source)):
+                worked = dosing.for_patient(raw, req.weight_kg, paediatric, req.age, kind) if raw else ""
+                if worked:
+                    drug.dose_for_patient = f"{worked} [{ref or 'source'}]"
+                    verdict = dosing.Verdict(verdict.status, f"{_sentence(verdict.detail)} For "
+                                             f"{req.weight_kg:g} kg the source's dose is {drug.dose_for_patient}.",
+                                             verdict.matched_source)
+                    break
         drug.dose_verdict = verdict.status
         drug.dose_verdict_detail = verdict.detail
         # F3: a stated dose that is only FUKKM's general range, beside a
         # condition-specific regimen in the guideline ("100 - 1000 ml IV, as
         # needed" for rhabdomyolysis, whose CHAMP regimen is litres per hour).
         nums = set(re.findall(r"\d+(?:\.\d+)?", stated))
-        if match and cpg_text and nums:
+        if match and cpg_text and nums and drug.dose_verdict != dosing.EXCEEDS_GUIDELINE:
             in_fukkm = nums <= set(re.findall(r"\d+(?:\.\d+)?", match.best.dosage or ""))
             in_cpg = bool(nums & set(re.findall(r"\d+(?:\.\d+)?", cpg_text)))
             if in_fukkm and not in_cpg:
                 regimen.append(f"{drug.drug_name}: the stated dose '{stated[:40]}' is FUKKM's general range; "
-                               f"the guideline regimen for this presentation is \"{cpg_text[:220]}\" [{cpg_ref}]")
+                               f"the guideline regimen for this presentation is \"{_clip(cpg_text, 260)}\" [{cpg_ref}]")
         # D3: a fluid order whose figures are FUKKM's general range, and no KKM
         # sentence for this diagnosis gives a regimen - said plainly, so the
         # general range is never read as the condition's regimen.
@@ -3166,16 +4111,17 @@ def _check_dosing(
               and primary.lower() not in _NO_DIAGNOSIS):
             no_regimen.append(f"{drug.drug_name}: '{stated[:40]}' is FUKKM's general range - no indexed KKM "
                               f"document gives a fluid regimen for {primary}")
-        if verdict.status == dosing.EXCEEDS_MAXIMUM:
+        if verdict.status in (dosing.EXCEEDS_MAXIMUM, dosing.EXCEEDS_GUIDELINE):
             alarms.append(f"{drug.drug_name}: {verdict.detail}")
         elif verdict.status != dosing.VERIFIED:
             unverified.append(f"{drug.drug_name} ({verdict.status.replace('_', ' ').lower()})")
 
     notes: list[str] = []
     if alarms:
-        notes.append("DOSE EXCEEDS A STATED MAXIMUM - " + "; ".join(alarms) + ".")
+        notes.append(_sentence("DOSE ABOVE ITS SOURCE - " + "; ".join(a.rstrip(". ") for a in alarms)))
     if regimen:
-        notes.append("DOSE IS THE GENERAL RANGE, NOT THIS CONDITION'S REGIMEN - " + "; ".join(regimen) + ".")
+        notes.append(_sentence("DOSE IS THE GENERAL RANGE, NOT THIS CONDITION'S REGIMEN - "
+                               + "; ".join(r.rstrip(". ") for r in regimen)))
     if no_regimen:
         notes.append("NO KKM REGIMEN - " + "; ".join(no_regimen)
                      + ". The volume and rate are the clinician's decision.")
@@ -3192,6 +4138,97 @@ def _check_dosing(
         )
         for n in notes:
             log.warning("GROUNDING  %s", n)
+
+
+def _segment(raw: str, paediatric: bool, age: float | None) -> str:
+    text, specific = dosing.segment_for_cohort(raw, paediatric)
+    if specific and not text.strip():
+        return ""
+    if paediatric:
+        seg, laddered = dosing.segment_for_age(text, age)
+        return seg if (seg or not laddered) else ""
+    return text
+
+
+def _single_regimen(text: str) -> tuple[float, float] | None:
+    """The one frequency a dose text gives - None when it gives several
+    (prophylaxis daily, treatment twice daily) or none."""
+    found = {r for s in re.split(r"(?<=[.;])\s+", text or "") if (r := dosing.per_day(s))}
+    return found.pop() if len(found) == 1 else None
+
+
+def _frequency_check(drug, sources: list[tuple[str, str]], matched: str, cpg_text: str,
+                     paediatric: bool, age: float | None) -> tuple[str, str] | None:
+    """(status, detail) when the stated frequency breaks its source's ceiling
+    ("Maximum of 4 doses in 24 hours", "not more than 3 - 4 times in 24
+    hours") or departs from the one regimen the source gives; else None."""
+    freq_text = f"{drug.frequency or ''} {(drug.paediatric_dose if paediatric else drug.adult_dose) or ''}"
+    stated = dosing.per_day(freq_text)
+    if stated is None:
+        return None
+    own_cap = dosing.cap(freq_text)
+    most = min(stated[1], own_cap) if own_cap else stated[1]
+    texts = [(label, raw) for label, raw in sources if label == matched or raw == cpg_text]
+    for label, raw in texts:
+        seg = _segment(raw, paediatric, age) or raw
+        c = dosing.cap(seg) or dosing.cap(raw)
+        if c and most > c + 1e-9:
+            return (dosing.EXCEEDS_MAXIMUM,
+                    f"Frequency '{drug.frequency}' allows up to {most:g} doses in 24 hours; {label} allows at most "
+                    f"{c:g}.")
+    for label, raw in texts:
+        regimen = _single_regimen(_segment(raw, paediatric, age) or raw)
+        if regimen and (stated[1] < regimen[0] - 1e-9 or stated[0] > regimen[1] + 1e-9):
+            def show(r):
+                return f"{r[0]:g}" if r[0] == r[1] else f"{r[0]:g}-{r[1]:g}"
+            return (dosing.DIFFERS_FROM_SOURCE,
+                    f"Frequency '{drug.frequency}' is {show(stated)} times a day; {label} gives {show(regimen)}.")
+    return None
+
+
+_ORAL = re.compile(r"\boral(?:ly)?\b|\bpo\b|by mouth|\btablets?\b|\bsyrup\b|\bsuspension\b|\bcapsules?\b", re.I)
+_NOT_ORAL = re.compile(
+    r"persist\w* vomit\w*|vomit\w* (?:persistently|repeatedly|everything)|intractable vomit\w*|projectile vomit\w*|"
+    r"unable to tolerate (?:oral\w*|anything)|not tolerating (?:oral\w*|feeds|fluids)|nil by mouth|\bnbm\b|"
+    r"cannot swallow|unable to swallow", re.I)
+
+
+def _check_route_suitability(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
+    """An oral drug for a patient who cannot reliably take one - persistent
+    vomiting, shock (gut perfusion falls first), or a GCS of 8 or less - is
+    named, with the reason. The dengue-shock child was given oral paracetamol
+    with "persistent vomiting" in the complaint (2026-11-15). Warns; never
+    removes: the route is the clinician's call."""
+    reasons = []
+    text = focus.strip_negated(_intake_text(req))
+    m = _NOT_ORAL.search(text)
+    if m:
+        reasons.append(m.group(0))
+    if "shock" in _patient_state(req):
+        reasons.append("signs of shock")
+    gcs = req.vitals.gcs
+    if gcs is not None and gcs <= 8:
+        reasons.append(f"GCS {gcs}")
+    if not reasons:
+        return
+    flagged = []
+    for d in diagnostic.drug_recommendations:
+        route = str(d.route or "")
+        if not _ORAL.search(f"{route} {d.drug_name}"):
+            continue
+        # "Oral or Rectal" (2026-11-16) still offers the oral route; the
+        # warning names the other route the plan already lists.
+        alt = re.search(r"\b(iv|intravenous|im|intramuscular|rectal|suppositor\w*|sublingual|intranasal)\b",
+                        route, re.I)
+        caution = (f"Oral route may not be reliable ({', '.join(reasons)})"
+                   + (f" - use the {alt.group(1).lower()} route listed." if alt else "."))
+        d.cautions = f"{d.cautions} {caution}".strip() if d.cautions else caution
+        flagged.append(f"{d.drug_name} ({route or 'oral'})")
+    if flagged:
+        note = (f"ORAL ROUTE MAY NOT SUIT THIS PATIENT - {', '.join(flagged)}: {', '.join(reasons)}. "
+                "Give by the route the guideline states for this situation, or defer.")
+        diagnostic.dose_completeness_warning = f"{diagnostic.dose_completeness_warning} {note}".strip()
+        log.warning("GROUNDING  %s", note)
 
 
 def _flag_leaked_slots(diagnostic: DiagnosticSchema) -> None:
@@ -3235,16 +4272,35 @@ MTS_REASSESSMENT = (
 
 def _hypotension_threshold(age_years: float) -> float:
     """Systolic BP below which a patient of this age is hypotensive (APLS)."""
-    if age_years < 1 / 12:
-        return 60.0
-    if age_years < 1:
-        return 70.0
-    if age_years <= 10:
-        return 70.0 + 2.0 * age_years
-    return 90.0
+    return mts_complaints.hypotension_threshold(age_years)
 
 
-def _mts_floor(req: TriageRequest) -> tuple[int, list[str]]:
+def _complaint_ctx(req: TriageRequest) -> "mts_complaints.Ctx":
+    return mts_complaints.Ctx(
+        age=req.age, vitals=req.vitals, obs=req.observations(),
+        text=_family_free(focus.strip_negated(_intake_text(req))),
+        pregnant=bool(req.pregnant), gestation_weeks=req.gestation_weeks,
+        onset_days=mts_complaints.onset_days(req.onset or "", req.complaint or "", req.history or ""),
+        onset_hours=mts_complaints.onset_hours(req.onset or "", req.complaint or ""),
+        comorbid_text=" ".join([_family_free(focus.strip_negated(req.history or ""))]
+                               + [c.value.replace("_", " ") for c in req.comorbidities]))
+
+
+def _complaint_findings(req: TriageRequest, diagnosis: str = "") -> list:
+    """MTS 2022 complaints-list cells this patient meets (mts_complaints.py).
+    The row is chosen by the complaint as recorded - and, once the model has
+    answered, by the working diagnosis: a child whose complaint reads
+    "fever, abdominal pain, vomiting" and whose diagnosis is dengue shock is
+    triaged on page 16's DENGUE row too."""
+    try:
+        presentation = " ".join([_family_free(focus.strip_negated(req.complaint or "")), diagnosis or ""])
+        return mts_complaints.evaluate(_complaint_ctx(req), presentation)
+    except Exception as exc:  # noqa: BLE001 - the vital-sign floor must stand without it
+        log.warning("MTS complaints list skipped (%s).", exc)
+        return []
+
+
+def _mts_floor(req: TriageRequest, diagnosis: str = "") -> tuple[int, list[str]]:
     """Most acute level the observations alone justify, with the reasons for it.
 
     Delegates to `mts_table`, which holds MTS 2022 pages 4, 7, 13 and 14
@@ -3252,16 +4308,22 @@ def _mts_floor(req: TriageRequest) -> tuple[int, list[str]]:
     never read temperature or respiratory rate, never checked hypertension or
     hyperglycaemia, and had no paediatric bands at all - a patient at 39.5 C,
     RR 28, BP 230/135 returned "floor 5, no reasons".
+
+    2026-11-15: and the complaints lists (pp8-11, pp15-18), page 7's fourth
+    input, through mts_complaints - "Shock" under DENGUE, SUSPECTED is Level 1
+    for a child, and the report sat at Level 2.
     """
     return mts_table.floor(
-        req.age, req.vitals, _intake_text(req), req.observations()
+        req.age, req.vitals, _intake_text(req), req.observations(),
+        extra=_complaint_findings(req, diagnosis),
     )
 
 
 def _enforce_mts_level(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
     """Escalate to the floor the vitals demand; de-escalate only in the narrow
     case where nothing objective supports an acute level."""
-    floor, reasons = _mts_floor(req)
+    primary = str(diagnostic.primary_diagnosis.condition or "").strip()
+    floor, reasons = _mts_floor(req, "" if primary.lower() in _NO_DIAGNOSIS else primary)
     level = int(diagnostic.mts_triage_level)
     v = req.vitals
     new: int | None = None
@@ -3478,14 +4540,55 @@ def _salvage(cleaned: str, exc: ValidationError) -> tuple[DiagnosticSchema | Non
         if not loc or not isinstance(loc[0], str) or loc[0] in _UNSALVAGEABLE:
             return None, []
         if loc[0] in payload:
-            payload.pop(loc[0])
+            raw = payload.pop(loc[0])
             dropped.append(".".join(str(p) for p in loc))
+            # The value itself, so the next unusable output can be mapped
+            # (the disposition was dropped twice on 2026-11-16, unseen).
+            log.warning("Salvage dropped %s = %r", loc[0], str(raw)[:200])
     if not dropped:
         return None, []
     try:
         return DiagnosticSchema.model_validate(payload), dropped
     except ValidationError:
         return None, dropped
+
+
+def _recover_disposition(diagnostic: DiagnosticSchema, dropped: list[str]) -> str:
+    """When the disposition value was unusable, take the destination the
+    model's own justification names ("... close monitoring in a High
+    Dependency Unit or PICU") instead of the schema default. Returns the note
+    to show, or "" when nothing was recovered. The floor and ceiling checks
+    still run on the result."""
+    if "disposition" not in dropped:
+        return ""
+    from .schemas import disposition_from_text  # noqa: PLC0415
+    text = f"{diagnostic.disposition_justification} {diagnostic.referral_to}"
+    found = disposition_from_text(text)
+    if found is None:
+        return ""
+    diagnostic.disposition = found
+    return (f"The model's disposition value was unusable; the destination its own justification names "
+            f"({found.value.replace('_', ' ').lower()}) was used instead.")
+
+
+# Teams and units a referral can name, as clinicians write them.
+_REFERRAL_UNIT = re.compile(
+    r"\b(?:paediatric|pediatric|neonatal)?\s*intensive care unit\b|\bhigh[- ]dependency unit\b|\b(?:P|N)?ICU\b|"
+    r"\bHDU\b|\bCCU\b|\bpaediatricians?\b|\bpaediatric team\b|\bcardiolog\w*|"
+    r"\bneurosurg\w*|\bneurolog\w*|\bobstetric\w*|\bgynae\w*|\borthopaedic\w*|\bgeneral surg\w*|\bsurgical team\b|"
+    r"\bnephrolog\w*|\bpsychiatr\w*|\bstroke team\b|\btoxicolog\w*", re.I)
+
+
+def _fill_referral(diagnostic: DiagnosticSchema) -> None:
+    """A referral marked required with no destination takes the units the
+    model's justification names (2026-11-16: "Referral: Required -
+    destination not stated" beside "... a High Dependency Unit or PICU")."""
+    if not diagnostic.referral_required or str(diagnostic.referral_to or "").strip():
+        return
+    units = list(dict.fromkeys(m.group(0).strip() for m in _REFERRAL_UNIT.finditer(
+        str(diagnostic.disposition_justification or ""))))
+    if units:
+        diagnostic.referral_to = " / ".join(units[:3])
 
 
 def _gen_kwargs(engine) -> dict:
@@ -3672,6 +4775,9 @@ def _generate(engine, prompt: str, max_tokens: int, job_id: str = "", system: st
             if dropped == "prompt_cache":
                 feed, use_cache = ids, False
                 engine._prompt_cache, engine._prompt_cache_tokens = None, []
+
+
+_JSON_PREFILL = '{"mts_triage_level": '
 
 
 def _build_prompt(tokenizer, messages: list[dict]) -> str:
@@ -4401,6 +5507,12 @@ class RagEngine:
             sid = f"S{i}"
             meta = chunk.metadata
             doc_info = f"[{sid}] document='{meta.get('cpg_title', '?')}' type='{meta.get('doc_type', '?')}' version='{meta.get('version_date', '?')}'"
+            # The chapter, for a multi-topic book: "Chapter 65 Nephrotic
+            # Syndrome" tells the reader what a page is ABOUT, which the book's
+            # title cannot (2026-11-15, see topic.py).
+            chapter = sections.section_for(meta) if topic.is_compendium(meta) else ""
+            if chapter:
+                doc_info += f" chapter='{chapter}'"
             blocks.append(f"{doc_info}\n{chunk.text}")
             sources.append(
                 RetrievedSource(
@@ -4613,6 +5725,8 @@ class RagEngine:
                     ('"cautions": "<cautions>"', '"cautions": "<patient-specific caution, or empty>"')):
                 json_template = json_template.replace(slot, short)
 
+        compact = (", written compactly - no indentation and no line breaks inside it"
+                   if config.JSON_PREFILL else "")
         user_prompt = f"""PATIENT
 Age: {req.age:g} years ({cohort})
 Gender: {req.gender.value}
@@ -4632,17 +5746,21 @@ TASK: Evaluate based on the Evaluation Sequence.
 REMINDER 1: every <angle-bracket> below is a SLOT to fill with THIS patient's
 data. Never copy a slot marker into your answer. The numbers and enum values
 shown are placeholders illustrating the type - they are NOT recommendations.
-{"" if config.OUTPUT_DIET else _REMINDER_CATEGORY}Respond ONLY with a complete JSON object matching this exact structure:
+{"" if config.OUTPUT_DIET else _REMINDER_CATEGORY}Respond ONLY with a complete JSON object matching this exact structure{compact}:
 {json_template}"""
 
         messages = [{"role": "system", "content": TRIAGE_SYSTEM}, {"role": "user", "content": user_prompt}]
         
         prompt = _build_prompt(self._tokenizer, messages)
+        # The answer is begun for the model on one line, so it continues in
+        # that style: indentation was ~20% of the tokens it wrote (JSON_PREFILL).
+        prefill = _JSON_PREFILL if config.JSON_PREFILL else ""
+        prompt += prefill
         trace.add("retrieval", int((time.perf_counter() - t_retrieval) * 1000))
         first_pass = len(sources)
         progress.stage(job_id, "prefill", "Reading the retrieved guideline context", 0.0)
-        raw_response = _generate(self, prompt, config.MAX_TOKENS_TRIAGE, job_id, system=TRIAGE_SYSTEM,
-                                 stats=trace.generation("triage"))
+        raw_response = prefill + _generate(self, prompt, config.MAX_TOKENS_TRIAGE, job_id, system=TRIAGE_SYSTEM,
+                                           stats=trace.generation("triage"))
         
         cleaned = _extract_json(raw_response)
         try:
@@ -4653,11 +5771,13 @@ shown are placeholders illustrating the type - they are NOT recommendations.
             if diagnostic is None:
                 log.error(f"JSON Parsing failed. Raw output: {raw_response}")
                 raise RagError(f"Model generated invalid JSON structure: {exc}")
-            diagnostic.parse_warning = (
-                "The model returned these fields unusably, so they show the schema "
-                f"default and not any clinical judgement: {', '.join(dropped)}. "
-                "Treat each as absent rather than as a finding."
-            )
+            recovered = _recover_disposition(diagnostic, dropped)
+            unusable = [d for d in dropped if not (recovered and d == "disposition")]
+            diagnostic.parse_warning = " ".join(x for x in (
+                ("The model returned these fields unusably, so they show the schema "
+                 f"default and not any clinical judgement: {', '.join(unusable)}. "
+                 "Treat each as absent rather than as a finding.") if unusable else "",
+                recovered) if x)
             log.warning("GROUNDING  [Salvaged unusable fields: %s]", ", ".join(dropped))
 
         except Exception as exc:
@@ -4666,6 +5786,10 @@ shown are placeholders illustrating the type - they are NOT recommendations.
 
         _flag_truncation(diagnostic, raw_response, cleaned)
         model_saw = len(chunks)  # before F5 appends pages the model never read
+        # BEFORE the gap-filling pass: an off-topic regimen still in the plan
+        # would count as the condition's fluid element "covered", and its
+        # removal afterwards would leave the plan with no fluid at all.
+        _check_source_topic(diagnostic, req, chunks, model_saw)
         if config.TWO_STAGE:
             with trace.stage("second_pass"):
                 if config.STAGE2_MODE == "llm":
@@ -4679,21 +5803,35 @@ shown are placeholders illustrating the type - they are NOT recommendations.
             model_saw = len(chunks)  # the LLM second pass read its passages
         complications_added = self._anchor_complications(req, diagnostic, chunks, sources)
         self._source_cautions(req, diagnostic, chunks, sources)
+        # 2026-11-15: before anything reads a quantity or a dose from the
+        # passages, the ones printed in a chapter about another condition are
+        # set aside (topic.py). The LLM second pass writes new cited items, so
+        # it is checked again; the quoted pass adds only card/guideline quotes.
+        if config.TWO_STAGE and config.STAGE2_MODE == "llm":
+            _check_source_topic(diagnostic, req, chunks, model_saw)
+        off_topic = (_off_topic(chunks, _treatment_play(diagnostic, req))
+                     if config.SOURCE_TOPIC_CHECK else {})
+        topical = _topical(chunks, off_topic)
         # Enforced in code, not asked for in the prompt.
         _enforce_mts_level(diagnostic, req)
-        _gate_drug_indications(diagnostic, req, chunks)
-        _ground_prescriber_categories(diagnostic, sources)
+        _gate_drug_indications(diagnostic, req, topical)
+        _ground_prescriber_categories(diagnostic, sources, req)
         _check_drug_indications(diagnostic, chunks, self._corpus)
         _check_avoid_statements(diagnostic, req)
-        _ground_action_quantities(diagnostic, chunks)
+        _check_plan_against_cautions(diagnostic, req)
+        _ground_action_quantities(diagnostic, topical)
         _check_dose_completeness(diagnostic, req)
-        _check_dosing(diagnostic, req, chunks)
+        _check_dosing(diagnostic, req, topical)
+        _check_route_suitability(diagnostic, req)
         _check_contraindications(diagnostic, req)
         _gate_set_aside_actions(diagnostic, req)
         _dedupe_plan(diagnostic)
+        _order_actions(diagnostic)
         _renumber_actions(diagnostic)
         _enforce_disposition(diagnostic, req)
         _quoted_disposition_floor(diagnostic, req)
+        _fill_referral(diagnostic)
+        _icu_criterion_note(diagnostic, req, self._corpus)
         _check_redirection(diagnostic, req)
         _check_urgency_sanity(diagnostic, req)
         # Last of the checks that can move the level, so it reads the final one.
@@ -4702,10 +5840,12 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         _check_unmeasured_exclusions(diagnostic, req)
         _cap_confidence(diagnostic, req)
         _check_finding_consistency(diagnostic, req)
+        # After the check above: its own note quotes the threshold words.
+        _check_claimed_findings(diagnostic, req)
         _check_completeness(diagnostic, req, self._corpus)
-        _state_knowledge_gaps(diagnostic, req)
+        _state_knowledge_gaps(diagnostic, req, self._corpus)
         _check_population_sources(diagnostic, req)
-        moves = _align_citations(diagnostic, chunks, model_saw)
+        moves = _align_citations(diagnostic, chunks, model_saw, excluded=frozenset(off_topic))
         support_notes, stripped = _check_citation_support(diagnostic, chunks)
         _check_citations(diagnostic, sources, _ground_citations(diagnostic, sources) + support_notes,
                          stripped)
@@ -4807,6 +5947,7 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         intake = focus.strip_negated(_intake_text(req))
         corpus, bib = self._corpus, self._bibliography_ids
         given_ids = {c.chunk_id for c in chunks}
+        in_play = _treatment_play(diagnostic, req)
         added = 0
         try:
             for cau in prof.cautions:
@@ -4820,7 +5961,8 @@ shown are placeholders illustrating the type - they are NOT recommendations.
                 for i, cid, text, meta in pool:
                     title = str(meta.get("cpg_title", ""))
                     if (meta.get("doc_type") not in config.CLINICAL_DOC_TYPES or cid in bib
-                            or not complications.on_topic(prof, title)):
+                            or not complications.on_topic(prof, title)
+                            or topic.judge(meta, text, in_play).status == topic.OFF):
                         continue
                     # Flattened first: a PDF line break sits inside most phrases.
                     flat = re.sub(r"\s+", " ", _clean_quote(text))
@@ -4849,7 +5991,10 @@ shown are placeholders illustrating the type - they are NOT recommendations.
                 added += 1
         except Exception as exc:  # a caution must never cost the report
             log.warning("Source cautions skipped (%s).", exc)
-        return added
+        # 2026-11-15: a hand profile's cautions never replace the condition
+        # card's - both are KKM "do not" statements, and the card's are the
+        # only ones for most conditions. Duplicates are skipped there.
+        return added + self._card_cautions(req, diagnostic, chunks, sources)
 
     def _anchor_complications(self, req: TriageRequest, diagnostic: DiagnosticSchema,
                               chunks: list[Retrieved], sources: list[RetrievedSource]) -> int:
@@ -4958,7 +6103,8 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         card = cards.lookup(hyp.likely[0], req.age, bool(req.pregnant))
         if card is None:
             return [], ""
-        items = cards.checklist(cards.lineage(card, req.age, bool(req.pregnant)), _patient_state(req),
+        items = cards.checklist(cards.lineage(card, req.age, bool(req.pregnant), diagnosis=hyp.likely[0]),
+                                _patient_state(req),
                                 req.age, bool(req.pregnant), limit=40, context=_card_context(self._corpus))
         have = {c.chunk_id for c in chunks}
         corpus, bib = self._corpus, self._bibliography_ids
@@ -4990,7 +6136,7 @@ shown are placeholders illustrating the type - they are NOT recommendations.
             return 0
         try:
             state = _patient_state(req)
-            comps = cards.complications(cs, state, req.age, bool(req.pregnant))
+            comps = cards.complications(cs, state, req.age, bool(req.pregnant), plan=_answer_text(diagnostic))
             if not comps:
                 return 0
             name = cs[0].name
@@ -5029,8 +6175,8 @@ shown are placeholders illustrating the type - they are NOT recommendations.
             flags_text = " ".join(f"{f.flag} {f.why_it_matters}" for f in diagnostic.red_flags)
             moved, keep_dd = [], []
             for dd in diagnostic.differential_diagnoses:
-                comp = next((c for c in comps if cards.present(c, str(dd.condition or ""))), None)
-                if comp and cards.present(comp, flags_text):
+                comp = next((c for c in comps if cards.present_specific(c, str(dd.condition or ""))), None)
+                if comp and cards.present_specific(comp, flags_text):
                     moved.append(str(dd.condition))
                     continue
                 keep_dd.append(dd)
@@ -5053,24 +6199,48 @@ shown are placeholders illustrating the type - they are NOT recommendations.
             return 0
 
     def _card_cautions(self, req: TriageRequest, diagnostic: DiagnosticSchema,
-                       chunks: list[Retrieved], sources: list[RetrievedSource], limit: int = 3) -> int:
+                       chunks: list[Retrieved], sources: list[RetrievedSource], limit: int | None = None) -> int:
         """F2 for any condition with a card: its KKM "avoid" sentences that
-        apply to this patient - first those naming something the report
-        recommends, then the rest - quoted and cited."""
+        apply to this patient, quoted and cited - first those naming something
+        the report recommends, then what a clinician GIVES or DOES (a medicine,
+        a route, a fluid, a procedure), then the rest.
+
+        2026-11-15: the dengue-shock report showed no caution at all - the
+        lineage never reached the Dengue Fever card - so "Do not prescribe
+        aspirin, ibuprofen or other NSAIDs or intramuscular injections" was
+        missing beside an analgesic recommendation."""
         cs = _cards_for(diagnostic, req)
         if not cs:
             return 0
+        limit = config.CARD_CAUTIONS_MAX if limit is None else limit
         try:
             items = cards.cautions(cs, _patient_state(req), req.age, bool(req.pregnant))
             plan = _answer_text(diagnostic)
-            items.sort(key=lambda i: not cards.present(i, plan))
+            # Broadest first: "Do not prescribe aspirin, ibuprofen or other
+            # NSAIDs or intramuscular injections" covers three narrower NSAID
+            # sentences, which then add nothing (2026-11-16 replay: three NSAID
+            # cautions, and the one naming IM injections left out).
+            items.sort(key=lambda i: (not cards.present(i, plan), not cards.is_medicine_caution(i),
+                                      -len(_caution_subjects(i)), i.external, not i.core))
+            have = {_caution_key(c.quote) for c in diagnostic.source_cautions}
+            covered: list[frozenset[str]] = [_caution_subjects_text(c.quote) for c in diagnostic.source_cautions]
             added = 0
-            for it in items[:limit]:
+            for it in items:
+                if added >= limit:
+                    break
+                key = _caution_key(it.quote)
+                subjects = _caution_subjects(it)
+                # The same advice from two documents is one caution.
+                if key in have or (subjects and any(subjects <= c for c in covered)):
+                    continue
                 sid = self._cite_item(it, chunks, sources)
                 if sid is None:
                     continue
                 diagnostic.source_cautions.append(SourceCaution(
                     label=it.label, quote=it.quote, source_id=f"[{sid}]", external=it.external))
+                have.add(key)
+                if subjects:
+                    covered.append(subjects)
                 added += 1
             return added
         except Exception as exc:  # a caution must never cost the report
@@ -5104,10 +6274,38 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         merged: list[str] = []
         seq = max((a.sequence for a in diagnostic.immediate_actions), default=0)
         by_id = {c.chunk_id: i for i, c in enumerate(chunks, start=1)}
+        # The cap spends its slots on what changes the first hour most: a
+        # treatment before a test, a test before a monitoring line. 2026-11-16:
+        # three short investigation quotes filled the cap and "Give high flow
+        # mask oxygen" for a shocked child was left as a gap.
+        # Monitoring before tests since the caps were split: they no longer
+        # compete for slots, and a reassessment row ("Reassess vitals, CRT,
+        # HCT, urine after bolus") then covers "Baseline and repeat
+        # haematocrit" instead of the repeat HCT taking the test slot the
+        # coagulation profile needed (2026-11-16).
+        order = {"treatment": 0, "monitoring": 1, "investigation": 2}
+        # Unconditional before conditional: "Early fresh blood if HCT low in
+        # shock" took the slot continuous ECG monitoring needed (2026-11-16).
+        # Within a rank, the broadest item first: "Reassess vitals, CRT, HCT,
+        # urine after bolus" covers "HCT before and after each bolus" and
+        # "Hourly urine output", so one slot answers three (2026-11-16).
+        gaps = sorted(gaps, key=lambda g: (
+            bool(_IF_WORD.search(f"{g.element} {g.item.quote if g.item is not None else ''}")),
+            order.get(g.item.element, 2) if g.item is not None
+            else (2 if self._INVESTIGATION_ELEMENT.search(g.element) else 0),
+            -len(g.item.terms) if g.item is not None else 0))
+        # The plan as it grows: an item added below can cover a later gap
+        # (2026-11-16: "NS/RL 10-20 ml/kg over 1h, urine catheter" was added,
+        # then "Bladder catheter for urine output" beside it).
+        plan_text = _answer_text(diagnostic)
+        plan_qty = [_quantities(a.action or "") for a in diagnostic.immediate_actions]
+        n_actions = n_tests = 0
         for gap in gaps:
-            # At most QUOTED_GAP_MAX additions: seven on 2026-10-01 turned a
-            # resuscitation plan into a list of algorithm lines.
-            if len(added) >= config.QUOTED_GAP_MAX:
+            # At most QUOTED_GAP_MAX actions and QUOTED_GAP_TESTS_MAX tests:
+            # seven additions on 2026-10-01 turned a resuscitation plan into a
+            # list of algorithm lines. Separate caps since 2026-11-16, when
+            # three actions left the dengue combo test and blood gas unadded.
+            if n_actions >= config.QUOTED_GAP_MAX and n_tests >= config.QUOTED_GAP_TESTS_MAX:
                 break
             if re.search(r"\badmi", gap.element, re.I):
                 continue
@@ -5117,6 +6315,10 @@ shown are placeholders illustrating the type - they are NOT recommendations.
                 quote, where, idx = _gap_quote_hit(label, gap, corpus, req.age, state)
             if not quote or idx is None:
                 continue
+            if gap.item is not None and cards.unmet(gap.item, plan_text) is None:
+                continue  # covered by something added for an earlier gap
+            if _regimen_in_plan(quote, plan_qty):
+                continue  # the plan already orders this weight-based regimen
             avoided = re.search(r"(\w+?)s? avoided", gap.element, re.I)
             if avoided and re.search(re.escape(avoided.group(1)), _drop_negated(quote), re.I):
                 continue
@@ -5154,16 +6356,24 @@ shown are placeholders illustrating the type - they are NOT recommendations.
                 merged.append(f"investigation: {same.test} [{sid}]")
                 continue
             if is_test:
+                if n_tests >= config.QUOTED_GAP_TESTS_MAX:
+                    continue
                 diagnostic.investigations.append(Investigation(
                     test=gap.element, urgency="Urgent", rationale="",
                     source_id=f"[{sid}]", origin="source", source_quote=quote, source_where=where))
                 added.append(f"investigation: {gap.element} [{sid}]")
+                n_tests += 1
             else:
+                if n_actions >= config.QUOTED_GAP_MAX:
+                    continue
                 seq += 1
                 diagnostic.immediate_actions.append(ImmediateAction(
                     sequence=seq, action=gap.element, timeframe="",
                     source_id=f"[{sid}]", origin="source", source_quote=quote, source_where=where))
                 added.append(f"action: {gap.element} [{sid}]")
+                n_actions += 1
+                plan_qty.append(_quantities(quote))
+            plan_text += f" \n{gap.element} {quote}"
         if trace:
             trace.second_pass = (f"quoted {len(added) + len(merged)} of {len(gaps)} gap(s) from source "
                                  "(no model call)")

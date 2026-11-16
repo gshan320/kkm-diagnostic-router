@@ -64,6 +64,10 @@ backend/data/incoming/
 # so they fall under the same licence reasoning as raw_pdfs above. Regenerated
 # by `python -m app.cards_local` / `python -m app.cards_build --verify`.
 backend/data/condition_cards.json
+# Chapter map of the multi-topic PDFs (sections.py), rebuilt from raw_pdfs on
+# first use or by `python -m app.sections`.
+backend/data/sections.json
 backend/data/cards/raw/
+backend/data/cards/raw_qwen3-8b/
 backend/data/cards/rejected.json
 backend/data/cards/overnight.log

@@ -251,13 +251,32 @@ class Match:
         return self.best.citation
 
 
+# Route words that name the same route.
+_ROUTE_FAMILY = {"intravenous": "iv", "iv": "iv", "intramuscular": "im", "im": "im", "oral": "oral",
+                 "po": "oral", "rectal": "rectal", "subcutaneous": "subcutaneous", "sublingual": "sublingual",
+                 "nebulised": "nebulised", "nebulized": "nebulised"}
+
+
+def route_key(route: str) -> str:
+    """The ROUTE_FORMS key a free-text route names: "Oral/Syrup" -> "oral"
+    (2026-11-16: read as no route, so the category was reported as varying by
+    formulation). Two different routes ("Oral or Rectal") name none - the
+    category may genuinely depend on which is used."""
+    r = (route or "").strip().lower()
+    if r in ROUTE_FORMS:
+        return r
+    found = [w for w in re.findall(r"[a-z]+", r) if w in ROUTE_FORMS]
+    families = {_ROUTE_FAMILY.get(w, w) for w in found}
+    return found[0] if len(families) == 1 else ""
+
+
 def _route_bonus(route: str, entry: Entry) -> int:
     """Reward the route, and prefer the earlier form in the route's list.
 
     Membership alone is not enough: "oral" matches both a tablet and a syrup, and
     an adult oral order resolving to a paediatric syrup is the wrong product even
     when the prescriber category happens to agree."""
-    forms = ROUTE_FORMS.get((route or "").strip().lower(), ())
+    forms = ROUTE_FORMS.get(route_key(route), ())
     if not forms:
         return 0
     low = entry.drug_name.lower()

@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 
-from . import config, indications
+from . import config, indications, population
 
 CARDS_FILE = config.DATA_DIR / "condition_cards.json"
 
@@ -224,15 +224,51 @@ def _contained(whole: str, age: float | None, pregnant: bool) -> tuple | None:
     return best
 
 
-def lineage(card: Card, age: float | None = None, pregnant: bool = False) -> list[Card]:
-    """The card and its broader conditions (one level), most specific first:
-    a STEMI card's items and then the ACS card's."""
+LINEAGE_MAX = 4
+
+
+def lineage(card: Card, age: float | None = None, pregnant: bool = False,
+            diagnosis: str = "") -> list[Card]:
+    """The card and its broader conditions, most specific first: a STEMI
+    card's items and then the ACS card's.
+
+    Three ways a broader card is reached, because the extractor wrote `parents`
+    for few cards (2026-11-15: 439 of 518 cards had no red flags of their own):
+
+      - its declared parents;
+      - IMPLIED parents - a card whose name is a shorter phrase inside this
+        card's name: "dengue shock" belongs under "dengue" (the Dengue Fever
+        card), "exertional rhabdomyolysis" under "rhabdomyolysis". The
+        "Severe Dengue (Dengue Shock Syndrome)" report matched the five-item
+        "dengue shock" card and so never saw the Dengue Fever card's warning
+        signs, admission criteria or its NSAID and intramuscular-injection
+        cautions - and told the reader KKM had none;
+      - every other card the DIAGNOSIS ITSELF names ("Severe Dengue" is an
+        alias of Dengue Fever)."""
     out = [card]
+    ids = {card.id}
+
+    def add(c: Card | None) -> None:
+        if c is not None and c.id not in ids and _population_fits(c.population, age, pregnant):
+            out.append(c)
+            ids.add(c.id)
+
     for p in card.parents:
-        parent = lookup(p, age, pregnant)
-        if parent is not None and parent.id not in {c.id for c in out}:
-            out.append(parent)
-    return out
+        add(lookup(p, age, pregnant))
+    cards = load()
+    implied: list[tuple[tuple, int]] = []
+    for n in (card.name,) + card.aliases:
+        words = _key(n).split()
+        for size in range(len(words) - 1, 0, -1):
+            for start in range(len(words) - size + 1):
+                for idx in _names().get(" ".join(words[start:start + size]), ()):
+                    implied.append(((size, len(cards[idx].items)), idx))
+    for _, idx in sorted(implied, key=lambda x: x[0], reverse=True):
+        add(cards[idx])
+    if diagnosis:
+        for k, idx in sorted(_phrases(diagnosis), key=lambda h: (-(h[0].count(" ") + 1), -len(cards[h[1]].items))):
+            add(cards[idx])
+    return out[:LINEAGE_MAX]
 
 
 # ------------------------------------------------------------ patient state
@@ -274,6 +310,13 @@ def applies(item: Item, state: str, age: float | None = None, pregnant: bool = F
     """The item's `when` is met (or empty) and no `unless` state is present."""
     if item.population and not _population_fits(item.population, age, pregnant):
         return False
+    # The DOCUMENT's population too: a card that pools a condition's adult and
+    # children's guidelines (Dengue Fever: the adult CPG, the children's CPG,
+    # the Paediatric Protocols) handed a 6-year-old "adequate oral fluid intake
+    # of two to three litres daily" from the adult CPG (2026-11-16). Same rule
+    # as the context's population filter (population.allowed).
+    if age is not None and item.title and not population.allowed({"cpg_title": item.title}, age):
+        return False
     if contradicts_state(item.quote, state):
         return False
     if item.when and not state_hit(item.when, state):
@@ -283,23 +326,239 @@ def applies(item: Item, state: str, age: float | None = None, pregnant: bool = F
     return True
 
 
+# Clinical abbreviations and their spelled-out forms: one group, one thing.
+# 2026-11-16: the card term "rl" did not meet the plan's "Ringer's Lactate",
+# so the fluid regimen the model had already ordered was added a second time.
+_TERM_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("ns", "normal saline", "sodium chloride 0 9", "0 9 sodium chloride", "saline"),
+    ("rl", "ringer", "ringers", "ringer s lactate", "ringers lactate", "lactated ringer", "hartmann"),
+    ("gxm", "cross match", "cross matched", "crossmatch", "group and match", "group and cross match"),
+    ("fbc", "full blood count", "complete blood count", "cbc"),
+    ("lft", "liver function", "liver function test", "liver function tests"),
+    ("rp", "renal profile", "buse", "bue", "urea and electrolytes", "serum electrolytes", "renal function"),
+    ("abg", "vbg", "blood gas", "arterial blood gas", "venous blood gas"),
+    ("ecg", "electrocardiogram", "cardiac monitor", "cardiac monitoring"),
+    ("spo2", "pulse oximetry", "pulse oximeter", "oxygen saturation"),
+    ("hct", "haematocrit", "hematocrit", "packed cell volume", "pcv"),
+    ("cbg", "capillary blood glucose", "blood glucose", "dextrostix", "blood sugar"),
+    ("ns1", "ns1 antigen", "dengue combo", "combo test", "dengue rapid combo"),
+    ("io", "intraosseous"),
+    ("ivf", "iv fluid", "intravenous fluid"),
+    ("bladder catheter", "urinary catheter", "urine catheter", "indwelling catheter", "foley"),
+    ("o2", "oxygen"),
+    ("cxr", "chest x ray", "chest xray", "chest radiograph", "chest film"),
+    ("tft", "tfts", "thyroid function", "thyroid function test", "thyroid function tests"),
+    ("coagulation profile", "coagulation", "coagulation screen", "clotting screen", "clotting profile", "coag",
+     "aptt", "pt aptt", "pt inr", "inr"),
+)
+_GROUP_OF: dict[str, tuple[str, ...]] = {}
+for _g in _TERM_GROUPS:
+    for _t in _g:
+        _GROUP_OF.setdefault(" ".join(indications._norm(_t).split()), _g)
+
+
+def _variants(term: str) -> list[str]:
+    tn = " ".join(indications._norm(term).split())
+    group = _GROUP_OF.get(tn)
+    out = [tn]
+    if group:
+        out += [" ".join(indications._norm(g).split()) for g in group if g != term]
+    return list(dict.fromkeys(o for o in out if len(o) >= 2))
+
+
+_ANALYTES = frozenset({"lactate", "serum lactate"})
+_PRODUCT_NAMES = re.compile(r"\bringer s lactate\b|\bringers lactate\b|\blactated ringer\w*|\bsodium lactate\b|"
+                            r"\bcompound sodium lactate\b")
+
+
 def present(item: Item, answer: str) -> bool:
-    """The report already addresses this item: one of its terms occurs in the
-    answer as a whole word (a trailing suffix allowed - "hyperkalaemi" meets
-    "hyperkalaemia")."""
+    """The report already addresses this item: one of its terms - or the
+    term's abbreviation or spelled-out form - occurs in the answer as a whole
+    word (a trailing suffix allowed - "hyperkalaemi" meets "hyperkalaemia")."""
     # indications._norm on both sides: one spelling (haem/hem, oedema/edema),
     # punctuation gone.
     hay = " " + " ".join(indications._norm(answer).split()) + " "
+    # A product named for an analyte is not the test: "Ringer's Lactate" made
+    # "Blood gas and lactate" look ordered (2026-11-16). Masked for the
+    # analyte only - the RL item itself must still find "Ringer's Lactate".
+    masked = _PRODUCT_NAMES.sub(" ", hay)
     for t in item.terms:
-        tn = " ".join(indications._norm(t).split())
-        if len(tn) < 2:
+        for tn in _variants(t):
+            # A short term is an abbreviation and must stand alone: "ck" is
+            # not "ckd", "af" is not "after".
+            tail = r"(?![a-z0-9])" if len(tn) <= 3 else ""
+            if re.search(rf"(?<![a-z0-9]){re.escape(tn)}{tail}", masked if tn in _ANALYTES else hay):
+                return True
+    return False
+
+
+def present_specific(item: Item, answer: str) -> bool:
+    """`present`, counting only terms specific enough to identify a condition:
+    a one-word generic term ("shock", "failure", "bleeding") does not. On
+    2026-11-16 the dengue complication "Plasma leakage leading to shock"
+    (terms: vascular permeability, shock) matched the differential "Septic
+    Shock" and moved it out of the differentials as a dengue complication."""
+    terms = tuple(t for t in item.terms
+                  if " " in t.strip() or (t.lower() not in indications._GENERIC and len(t) >= 3))
+    return bool(terms) and present(replace_terms(item, terms), answer)
+
+
+def replace_terms(item: Item, terms: tuple[str, ...]) -> Item:
+    from dataclasses import replace  # noqa: PLC0415
+    return replace(item, terms=terms)
+
+
+# ------------------------------------------------- addressed, not just named
+# `present` asks whether ANY term of an item occurs in the answer. Two kinds of
+# item need more (dengue shock, 6 y, 2026-11-16 01:43):
+#   - an item that lists several tests: "Renal, liver and coagulation
+#     profiles" counted as ordered because LFT and BUSE were - no clotting
+#     tests were ordered;
+#   - an item that is about WHEN: "Reassess vitals, CRT, HCT, urine after
+#     bolus", "HCT before and after each bolus" counted as done because a
+#     baseline HCT was ordered once - the plan never repeated it.
+_TIMED_LABEL = re.compile(
+    r"\bafter\s+(?:each|every|the first|first|a|\d|bolus|fluid|resuscitation|treatment|dose|infusion|start|"
+    r"transfusion|alteplase|thrombolysis|load|binder|antivenom|balloon)|\brepeat\w*|\bre-?assess\w*|\bre-?check\w*|"
+    r"\bserial\w*|\bhourly\b|\bevery\s+\d|\bq\d+h\b|\bdaily\b|\bbefore and after\b|\btrend\w*|\bcontinuous\w*|"
+    r"\bfrequent\w*", re.I)
+# A plan row that says the measurement is repeated or kept up.
+_TIMED_ROW = re.compile(
+    r"\bafter\b|\brepeat\w*|\bre-?assess\w*|\bre-?check\w*|\bserial\w*|\bhourly\b|\bevery\b|\bq\d+h\b|"
+    r"\b\d+\s*(?:-|–|to)\s*\d+\s*(?:hourly|h|hrs?|hours?)\b|\bcontinuous\w*|\buntil\b|"
+    r"\bpost[- ]?(?:bolus|fluid|resuscitation)\b|\bfollowing\b|\bagain\b|\btrend\w*|\bfrequent\w*|"
+    r"\bregular\w*|\bmonitor\w*|\bdaily\b|\bclosely\b|\bchart\w*", re.I)
+_PART_SPLIT = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*", re.I)
+_PART_ELEMENTS = ("investigation", "monitoring")
+# A piece that qualifies the one before it rather than naming another test:
+# "measure cTn, preferably hs-cTn", "FBC, e.g. with differential".
+_QUALIFIER = re.compile(r"^(?:preferably|ideally|especially|or|e\.?g\.?|such as|including|if|when|unless|i\.?e\.?)\b",
+                        re.I)
+_CONDITIONAL_PIECE = re.compile(r"\b(?:if|when|unless|suspected|where indicated|as indicated)\b", re.I)
+# Where a piece's test name ends: "CK-MB at first assessment" -> "CK-MB".
+_PIECE_TAIL = re.compile(r"\s+(?:at|in|on|for|to|before|after|during|with|without|if|when|unless|within|as|"
+                         r"from|of the)\b.*$", re.I)
+# A head noun several pieces share: "renal, liver and coagulation PROFILES".
+_SHARED_HEAD = frozenset({"profiles", "tests", "levels", "studies", "functions", "panels", "markers", "assays",
+                          "screens", "serologies"})
+# One ordered panel answers each analyte it reports: BUSE gives the urea and
+# the electrolytes, a coagulation profile the PT and APTT.
+_PANELS: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
+    (("buse", "bue", "rp", "renal profile", "renal function", "urea and electrolytes", "u e", "u&e"),
+     frozenset("urea creatinine electrolytes electrolyte sodium potassium chloride bicarbonate renal kidney".split())),
+    (("fbc", "full blood count", "complete blood count", "cbc"),
+     frozenset("haemoglobin hemoglobin hb platelet platelets wbc white haematocrit hematocrit hct "
+               "differential".split())),
+    (("lft", "lfts", "liver function"),
+     frozenset("alt ast alp ggt bilirubin albumin liver transaminases".split())),
+    (("coagulation profile", "coagulation screen", "coag", "clotting screen", "clotting profile"),
+     frozenset("pt aptt inr ptt fibrinogen coagulation clotting".split())),
+    (("abg", "vbg", "blood gas"), frozenset("ph lactate bicarbonate base excess pco2 po2 gas".split())),
+    (("tft", "tfts", "thyroid function"), frozenset("tsh ft4 t4 ft3 t3 thyroid".split())),
+)
+
+
+_PANEL_FILLER = frozenset("blood serum plasma level levels test tests profile profiles count function "
+                          "functions baseline urgent stat".split())
+
+
+def timed(item: Item) -> bool:
+    """A monitoring or test item whose label is about timing or repetition."""
+    return item.element in _PART_ELEMENTS and bool(_TIMED_LABEL.search(item.label))
+
+
+def _timed_present(item: Item, answer: str) -> bool:
+    """One row of the plan names the item AND says it is repeated or kept up.
+    Rows are the answer's lines (the engine writes one per action / test)."""
+    return any(present(item, row) and _TIMED_ROW.search(row) for row in (answer or "").split("\n"))
+
+
+def parts(item: Item) -> list[tuple[str, tuple[str, ...]]]:
+    """(label, terms) for each test an investigation item LISTS - "Renal,
+    liver and coagulation profiles" -> renal / liver / coagulation - or []
+    for an item about one thing. "or" and "/" never split: they name
+    alternatives or one combined test ("Dengue combo test (NS1/IgM/IgG)"). A
+    term belongs to the piece holding its first word; an abbreviation joins
+    its spelled-out form's piece (lft -> liver function). Each part also
+    answers to its own test name from the label ("CK-MB" in "CK-MB at first
+    assessment"). Monitoring lists are not split: "vital signs" in a plan
+    covers heart rate and BP without naming them."""
+    if item.element != "investigation" or timed(item):
+        return []
+    pieces = [p.strip() for p in _PART_SPLIT.split(re.sub(r"\([^)]*\)", " ", item.label)) if p.strip()]
+    # A conditional piece ("fT4 if abnormal") is not required up front.
+    pieces = [p for p in pieces if not _QUALIFIER.match(p) and not _CONDITIONAL_PIECE.search(p)]
+    if len(pieces) < 2:
+        return []
+    words = [set(indications._norm(_PIECE_TAIL.sub("", p)).split()) for p in pieces]
+    owner: dict[str, int] = {}
+    for t in item.terms:
+        first = (indications._norm(t).split() or [""])[0]
+        for k, ws in enumerate(words):
+            if first and first in ws:
+                owner[t] = k
+                break
+    for t in item.terms:
+        if t in owner:
             continue
-        # A short term is an abbreviation and must stand alone: "ck" is not
-        # "ckd", "af" is not "after".
-        tail = r"(?![a-z0-9])" if len(tn) <= 3 else ""
-        if re.search(rf"(?<![a-z0-9]){re.escape(tn)}{tail}", hay):
+        kin = {" ".join(indications._norm(v).split()) for v in _variants(t)}
+        for other, k in list(owner.items()):
+            if " ".join(indications._norm(other).split()) in kin:
+                owner[t] = k
+                break
+    groups: dict[int, list[str]] = {}
+    for t, k in owner.items():
+        groups.setdefault(k, []).append(t)
+    if len(groups) < 2:
+        return []
+    # A one-word piece ("Renal") borrows a SHARED plural head noun from the
+    # last piece ("coagulation profiles") so a missing part reads as a test;
+    # an abbreviation ("ECG") never does.
+    last = pieces[-1].split()
+    head = last[-1] if len(last) > 1 and last[-1].lower() in _SHARED_HEAD else ""
+    out = []
+    for k in sorted(groups):
+        p = pieces[k]
+        label = f"{p} {head}" if head and len(p.split()) == 1 and not p.isupper() else p
+        name = _PIECE_TAIL.sub("", p).strip()
+        terms = tuple(groups[k]) + ((name.lower(),) if len(name) >= 3 and name.lower() not in groups[k] else ())
+        out.append((label[:1].upper() + label[1:], terms))
+    return out
+
+
+def _panel_covers(terms: tuple[str, ...], answer: str) -> bool:
+    """An ordered panel reports every one of these analytes."""
+    words = {w for t in terms for w in indications._norm(t).split()} - _PANEL_FILLER
+    for names, analytes in _PANELS:
+        if words and words <= analytes and present(Item("x", "", names, (), (), False, "any", "", "", "", "", "",
+                                                        None, "", False), answer):
             return True
     return False
+
+
+def unmet(item: Item, answer: str) -> Item | None:
+    """None when the answer addresses `item`; otherwise the item - or, for an
+    item listing several tests, a copy narrowed to the tests still missing
+    (same verbatim quote, label naming only those tests)."""
+    if not present(item, answer):
+        # A panel the plan orders can answer an item that names its analytes
+        # ("Urea and electrolytes" beside BUSE, "PT and APTT" beside a
+        # coagulation profile).
+        listed = parts(item)
+        if (listed and all(present(replace_terms(item, t), answer) or _panel_covers(t, answer) for _, t in listed)) \
+                or (not listed and not timed(item) and _panel_covers(item.terms, answer)):
+            return None
+        return item
+    if timed(item):
+        return None if _timed_present(item, answer) else item
+    missing = [(label, terms) for label, terms in parts(item)
+               if not present(replace_terms(item, terms), answer) and not _panel_covers(terms, answer)]
+    if not missing:
+        return None
+    from dataclasses import replace  # noqa: PLC0415
+    names = [label for label, _ in missing]
+    label = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1].lower()
+    return replace(item, label=label, terms=tuple(t for _, ts in missing for t in ts))
 
 
 # ----------------------------------------------------------------- queries
@@ -347,9 +606,14 @@ def foreign_states(text: str, state: str) -> list[str]:
 
 _INSTRUCTION = re.compile(
     r"\b(?:give|giving|administer\w*|start|initiate|commence|consider|perform|repeat|monitor\w*|use|check|"
-    r"send|obtain|refer|admit|treat|insert|apply|should|must|recommended|undergo|titrate|measured?|assess\w*|"
+    r"send|obtain|refer|admit|treat|insert|apply|should|must|recommended|undergo|titrate|secure|establish|stabili[sz]e|resuscitate|transfuse|prepare|measured?|(?:re-?)?assess\w*|"
     r"is the \w+ of choice|first[- ]line)\b", re.I)
 _DOSE = re.compile(r"\d\s*(?:mg|mcg|ug|µg|g\b|ml|units?|iu|mmol)", re.I)
+
+
+PROHIBITIVE = re.compile(
+    r"\bavoid\w*|\bdo not\b|\bdon't\b|\bnever\b|\bmust not\b|\bshould not\b|contraindicat\w*|\bnot recommended\b|"
+    r"\bnot indicated\b", re.I)
 
 
 def contradicted(item: Item, avoid: list[Item]) -> Item | None:
@@ -359,6 +623,12 @@ def contradicted(item: Item, avoid: list[Item]) -> Item | None:
     if item.element == "avoid":
         return None
     for a in avoid:
+        # Only a sentence that FORBIDS vetoes a treatment. "use of large amount
+        # of ns also can give rise to hyperchloremic acidosis" is a caution to
+        # read; it removed the dengue crystalloid bolus from the checklist
+        # (2026-11-16).
+        if not PROHIBITIVE.search(a.quote):
+            continue
         if any(t for t in a.terms if len(t) >= 4 and (t in item.terms or present(
                 Item("x", "", (t,), (), (), False, "any", "", "", "", "", "", None, "", False),
                 f"{item.label} {item.quote}"))):
@@ -367,7 +637,7 @@ def contradicted(item: Item, avoid: list[Item]) -> Item | None:
 
 
 def checklist(cards: list[Card], state: str, age: float | None, pregnant: bool = False,
-              limit: int = 12, context=None) -> list[Item]:
+              limit: int = 20, context=None) -> list[Item]:
     """The core first-hours items (investigation, treatment, monitoring) that
     apply to this patient. `context(item)` returns the text around the item's
     quote in its chunk, for the state-cue test."""
@@ -387,14 +657,32 @@ def checklist(cards: list[Card], state: str, age: float | None, pregnant: bool =
              if i.element in CHECKLIST_ELEMENTS and i.core and i.setting in ED_SETTINGS
              and applies(i, state, age, pregnant) and unconditional(i) and instructs(i)
              and contradicted(i, avoid) is None]
-    items.sort(key=_rank)
+    items.sort(key=_checklist_rank)
     return _dedupe(items)[:limit]
 
 
+_ELEMENT_ORDER = {"treatment": 0, "investigation": 1, "monitoring": 2}
+
+
+def _checklist_rank(i: Item) -> tuple:
+    """KKM first, core first, unconditional before "if HCT is low ..." lines,
+    then treatment, test, monitoring - the order a first-hour plan is written
+    in. Until 2026-11-16 the shortest quotes came first, and the 12-item cut
+    dropped the dengue combo test for a lower-value monitoring line."""
+    return (i.external, not i.core, bool(_CONDITIONAL.search(i.quote)), _ELEMENT_ORDER.get(i.element, 3),
+            len(i.quote))
+
+
 def gaps(cards: list[Card], answer: str, state: str, age: float | None, pregnant: bool = False,
-         limit: int = 8, context=None) -> list[Item]:
-    return [i for i in checklist(cards, state, age, pregnant, context=context)
-            if not present(i, answer)][:limit]
+         limit: int = 10, context=None) -> list[Item]:
+    """The checklist items the answer does not address (`unmet`): a listed
+    test still missing comes back narrowed to that test."""
+    out = []
+    for i in checklist(cards, state, age, pregnant, context=context):
+        u = unmet(i, answer)
+        if u is not None:
+            out.append(u)
+    return out[:limit]
 
 
 _ICU = re.compile(r"\b(?:ICU|intensive care|HDU|high[- ]dependency|critical care|CCU|coronary care)\b", re.I)
@@ -414,6 +702,8 @@ def admission(cards: list[Card], state: str, age: float | None, pregnant: bool =
                 continue
             if i.population and not _population_fits(i.population, age, pregnant):
                 continue
+            if age is not None and i.title and not population.allowed({"cpg_title": i.title}, age):
+                continue
             if i.unless and state_hit(i.unless, state):
                 continue
             if i.when:
@@ -431,13 +721,45 @@ def admission(cards: list[Card], state: str, age: float | None, pregnant: bool =
     return best[1] if best else None
 
 
-def complications(cards: list[Card], state: str, age: float | None, pregnant: bool = False) -> list[Item]:
+def complications(cards: list[Card], state: str, age: float | None, pregnant: bool = False,
+                  plan: str = "") -> list[Item]:
     # "Contraindications to fibrinolytic therapy" was filed as a complication by
     # the extractor (2026-10-01): a contraindication list is not a danger sign.
     items = [i for c in cards for i in c.of("complication") if applies(i, state, age, pregnant)
-             and not re.search(r"contraindicat", f"{i.label} {i.quote}", re.I)]
+             and not re.search(r"contraindicat", f"{i.label} {i.quote}", re.I)
+             and not instruction_only(i.quote) and not precondition_unmet(i.quote, f"{state} {plan}")]
     items.sort(key=_rank)
     return _dedupe(items)
+
+
+# 2026-11-16 (dengue shock, 6 y): the red flags gained "hypocalcaemia is common
+# following large amount of blood transfusion" (no transfusion given) and
+# "Frequent glucose monitoring should be carried out ..." (an instruction).
+_PRECONDITION = re.compile(
+    r"\b(?:following|after|post[- ]?)\s+(?:an?\s+|the\s+)?(?:(?:large|massive|excessive)\s+)?"
+    r"(?:(?:amounts?|volumes?|quantities)\s+of\s+)?([a-z]+(?:\s+[a-z]+)?)", re.I)
+_INSTRUCTION_ONLY = re.compile(
+    r"\b(?:should|must|need to) be (?:carried out|monitored|done|checked|maintained|measured|performed|"
+    r"given|started|corrected)\b|\bmonitoring should\b", re.I)
+_DANGER = re.compile(r"\b(?:may (?:lead|cause|result|develop|occur|indicate)|can (?:lead|cause|result)|"
+                     r"leads? to|results? in|is (?:common|associated)|complicat\w*|risk of|life[- ]threatening|"
+                     r"early sign|is a sign)\b", re.I)
+
+
+def instruction_only(quote: str) -> bool:
+    """A sentence that tells the reader what to DO and names no danger."""
+    return bool(_INSTRUCTION_ONLY.search(quote or "")) and not _DANGER.search(quote or "")
+
+
+def precondition_unmet(quote: str, context: str) -> bool:
+    """The complication follows an event ("following ... blood transfusion")
+    that neither the patient's state nor the plan contains."""
+    m = _PRECONDITION.search(quote or "")
+    if not m:
+        return False
+    words = [w for w in re.findall(r"[a-z]{4,}", m.group(1).lower())]
+    ctx = (context or "").lower()
+    return bool(words) and not any(w[:6] in ctx for w in words)
 
 
 def cautions(cards: list[Card], state: str, age: float | None, pregnant: bool = False) -> list[Item]:
@@ -445,8 +767,33 @@ def cautions(cards: list[Card], state: str, age: float | None, pregnant: bool = 
     # daily ..." is outpatient advice (2026-10-01).
     items = [i for c in cards for i in c.of("avoid") if applies(i, state, age, pregnant)
              and i.setting in ED_SETTINGS and not foreign_states(f"{i.label} {i.quote}", state)]
-    items.sort(key=_rank)
+    # A "do not give X" sentence filed under treatment by the extractor is
+    # still a caution: the Dengue Fever card holds "Do not take medicine like
+    # non-steroidal anti-inflammatory drugs" and "Steroids should be avoided"
+    # as treatment items (2026-11-15).
+    items += [i for c in cards for i in c.of("treatment")
+              if _PROHIBITS.search(i.quote) and applies(i, state, age, pregnant)
+              and i.setting in ED_SETTINGS and not foreign_states(f"{i.label} {i.quote}", state)]
+    items.sort(key=lambda i: (not is_medicine_caution(i),) + _rank(i))
     return _dedupe(items)
+
+
+_PROHIBITS = re.compile(
+    r"\b(?:do not|don't|never|must not|should not)\b[^.]{0,40}\b(?:give|take|prescribe|use|administer|insert)\b|"
+    r"\bshould be avoided\b|\bmust be avoided\b|\bis contraindicated\b|\bnot recommended\b|\bavoid(?:ed|ance)? (?:of )?"
+    r"(?:non-?steroidal|nsaid|aspirin|ibuprofen|intramuscular|im injection|steroid)", re.I)
+# What makes a caution about something a clinician GIVES or DOES to the patient
+# - a medicine, a route, a fluid, a blood product, a procedure - rather than
+# how to monitor or interpret.
+_MEDICINE_CAUTION = re.compile(
+    r"nsaid|non-?steroidal|anti-?inflammatory|aspirin|acetylsalicylic|ibuprofen|mefenamic|diclofenac|"
+    r"intramuscular|\bim\b injection|injection|steroid|antibiotic|heparin|anticoagul|starch|colloid|"
+    r"glucose-containing|saline|fluid|transfus|platelet|plasma|catheter|cannulation|intubation|"
+    r"nasogastric|drain|tap|invasive procedure|sedat|opioid|morphine|bicarbonate", re.I)
+
+
+def is_medicine_caution(item: Item) -> bool:
+    return bool(_MEDICINE_CAUTION.search(f"{item.label} {item.quote}"))
 
 
 # A dose sentence has a PURPOSE. On 2026-10-01 a 1 mg/kg treatment dose of
@@ -467,11 +814,14 @@ def purpose_mismatch(sentence: str, stated: str) -> bool:
     return any(rx.search(sentence or "") and not rx.search(stated or "") for _, rx in _PURPOSE)
 
 
-def has_dose(cards: list[Card], drug_terms: set[str], stated: str = "") -> Item | None:
+def has_dose(cards: list[Card], drug_terms: set[str], stated: str = "", age: float | None = None) -> Item | None:
     """A treatment item that names this drug and carries a dose for the same
-    purpose as the recommendation."""
+    purpose as the recommendation - from a document written for this
+    patient's age group when the age is known."""
     for c in cards:
         for i in c.of("treatment"):
+            if age is not None and i.title and not population.allowed({"cpg_title": i.title}, age):
+                continue
             if (any(t in drug_terms for t in i.terms) and _DOSE.search(i.quote)
                     and not purpose_mismatch(i.quote, stated)):
                 return i

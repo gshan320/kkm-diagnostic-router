@@ -259,6 +259,10 @@ export interface DrugRecommendation {
   /** Authoritative dose text, quoted VERBATIM from FUKKM / the CPG. */
   dose_source_fukkm?: string;
   dose_source_cpg?: string;
+  /** Server-set. When the stated dose departs from its source: that source's
+   *  per-kg dose worked out for this patient's weight, with its frequency
+   *  ceiling and reference. Arithmetic on the quoted text only. */
+  dose_for_patient?: string;
   /** Server-set. True only when the drug is named in the excerpt cited for THIS
    *  patient. Presence elsewhere in the guideline is deliberately not enough. */
   indication_supported?: boolean | null;
