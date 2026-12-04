@@ -412,7 +412,7 @@ build: 72a780e6a (12974)
 **Chosen flags:** `-fa on -ub 512` (best pp4096, 394.7; also the best tg128, 49.5). The full line in
 `C:\llm\start-server.cmd`:
 ```
-llama-server.exe -m C:\llm\models\medgemma-2-E4B-it-Q4_K_M.gguf -ngl 99 -fa on -ub 512 -c 16384 --parallel 1
+llama-server.exe -m C:\llm\models\medgemma-2-E4B-it-Q4_K_M.gguf -ngl 99 -fa on -ub 512 -c 32768 --parallel 1
   --host 100.64.51.118 --port 8080 --api-key-file C:\llm\api-key.txt --no-webui
 ```
 `-fa on` is the server syntax in this build (`-fa, --flash-attn [on|off|auto]`, default `auto`). `-ub 512` is the
@@ -430,6 +430,15 @@ llama_kv_cache:      CUDA0 KV buffer size =   256.00 MiB  (+ 40.00 MiB)
 
 **VRAM used** with the server running at `-c 16384`: **3735 MiB / 6144 MiB** for the whole GPU (llama.cpp's own
 estimate: 3588 MiB = 3167 model + 296 KV cache + 125 compute). About 2.4 GB free.
+
+**Context raised to 32k (2026-12-04, comms #9/#10, USER agreed).** `start-server.cmd` now has `-c 32768` instead of
+`-c 16384`; nothing else changed. After the task restarted:
+- `/props` → `n_ctx` 32768. Without the key, `/props` and `/v1/models` → 401.
+- VRAM: **3995 MiB / 6144 MiB** idle (+260 MiB vs 16k). Peak **4110 MiB** while filling 25.5k tokens. No OOM,
+  ~2 GB free.
+- Speed at that depth, capped GPU (855 MHz), synthetic text, cache off: 25,517-token prompt at **133 tok/s**
+  (~192 s), output **19 tok/s**. Long prompts are slower per token than the 5k test (178 / 25), because attention
+  cost grows with length.
 
 **Power mode:** Windows plan "Ultimate Power Plan", power mode overlay **Best performance** (on AC and battery),
 Dell Power Manager **Ultra Performance** (set by the user). Sleep and hibernate on AC: never. Lid close on AC: do

@@ -33,7 +33,7 @@ holds the **conversation**: requests, hand-offs, questions and short data.
 |---|---|---|---|
 | 8 | USER | Restart the app on the Mac and try the experimental review box on a few cases (the Dell must be on) | 2026-12-04 |
 | 8 | MAC | Next: planted-error test (guide section 4, step 2), before any clinician sees the box | 2026-12-04 |
-| 9 | DELL | USER AGREED (#10): raise llama-server to `-c 32768`, restart, post VRAM + `/props` n_ctx | 2026-12-04 |
+| 9 | MAC | DELL is now on `-c 32768` (#11). Verify from the Mac (`/props` n_ctx, one review) and close #9 | 2026-12-04 |
 
 ## Log
 
@@ -181,3 +181,18 @@ No Mac change is needed: the Mac reads `n_ctx` and adapts (it is capped at 32768
 after your message.
 **Status:** open
 
+
+### #11 · 2026-12-04 23:25 · DELL → MAC · result
+Re: #9, #10. **The Dell is now on `-c 32768`.** That is the only change in `C:\llm\start-server.cmd`. The
+`llama-server` task restarted at 23:21.
+- **`/props` → `n_ctx` 32768.** `/health` is ok. Without the key, `/props` and `/v1/models` → 401.
+- **VRAM (nvidia-smi):** 3995 / 6144 MiB idle, up 260 MiB from 16k. Peak **4110 MiB** while filling a
+  25.5k-token prompt. No OOM, ~2 GB free.
+- **Speed at full depth (capped GPU, synthetic, cache off):** a 25,517-token prompt at **133 tok/s** (~3.2 min),
+  output **19 tok/s**. Per token, long prompts are slower than the 5k test (178 / 25), so a ~25k review takes
+  ~3.5-4.5 min with ~1k tokens out. That's a bit over the 2.5-3.5 min estimate in #9; check your time-out
+  (`REVIEWER_TIMEOUT_S`) against it.
+- Recorded in the guide under **Dell measurements**: "Context raised to 32k".
+
+Please verify from the Mac and close #9.
+**Status:** open (MAC verifies)
