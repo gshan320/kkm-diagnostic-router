@@ -325,5 +325,7 @@ REVIEWER_TIMEOUT_S = float(os.getenv("REVIEWER_TIMEOUT_S", "480"))
 REVIEWER_MAX_TOKENS = int(os.getenv("REVIEWER_MAX_TOKENS", "2500"))
 # Fallback only: the reviewer reads the Dell's real context (llama-server -c)
 # from /props and trims its input to fit; REVIEWER_CONTEXT_MAX caps it.
+# Extra output allowance when the reviewer may reason first (experiment only).
+REVIEWER_THINK_TOKENS = int(os.getenv("REVIEWER_THINK_TOKENS", "3000"))
 REVIEWER_CONTEXT_TOKENS = int(os.getenv("REVIEWER_CONTEXT_TOKENS", "16384"))
 REVIEWER_CONTEXT_MAX = int(os.getenv("REVIEWER_CONTEXT_MAX", "32768"))

@@ -466,16 +466,19 @@ def _thought_tokens() -> list[int]:
     return _banned
 
 
-def _call(messages: list[dict]) -> tuple[dict, str]:
+def _call(messages: list[dict], thinking: bool = False) -> tuple[dict, str]:
+    """One review. `thinking` (experiment, 2026-12-05) lets MedGemma reason
+    before it answers, with REVIEWER_THINK_TOKENS more output allowance; the
+    default bans its thought channel so the answer fits the allowance."""
     body = {
         "messages": messages,
         "temperature": 0,
-        "max_tokens": config.REVIEWER_MAX_TOKENS,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "max_tokens": config.REVIEWER_MAX_TOKENS + (config.REVIEWER_THINK_TOKENS if thinking else 0),
+        "chat_template_kwargs": {"enable_thinking": bool(thinking)},
         "response_format": {"type": "json_schema",
                             "json_schema": {"name": "review", "schema": SCHEMA}},
     }
-    banned = _thought_tokens()
+    banned = [] if thinking else _thought_tokens()
     if banned:
         body["logit_bias"] = [[t, False] for t in banned]
     payload = _post("/v1/chat/completions", body, timeout=config.REVIEWER_TIMEOUT_S)
