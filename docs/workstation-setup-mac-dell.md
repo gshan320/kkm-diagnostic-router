@@ -13,6 +13,8 @@ yet. It waits until independent MedGemma 2 regression tests and comparisons are 
 >   Ask the user to do those.
 > - When a step is done, tick it in the [Progress](#progress) table. Commit and push only when the user says so
 >   (`git pull --rebase` first, because the other laptop may have pushed).
+> - Messages between the two sessions (requests, hand-offs, questions) go in [`comms.md`](../comms.md) at the repo
+>   root. Check its "Open items" list at the start of every session.
 
 ---
 
@@ -251,12 +253,103 @@ Later options:
 
 | Step | Laptop | Status | Notes / measured numbers |
 |---|---|---|---|
-| D1 driver + `nvidia-smi` | DELL | ☐ | |
-| D2 llama.cpp CUDA build | DELL | ☐ | release tag: |
-| D3 MedGemma 2 E4B Q4_K_M GGUF | DELL | ☐ | repo/file: |
-| D4 GATE 1 llama-bench | DELL | ☐ | pp512 / pp4096 / tg128: |
-| D5 GATE 2 llama-server @16k | DELL | ☐ | VRAM used: |
-| D6 network + firewall (A or B) | DELL + MAC | ☐ | option: |
-| D7 power + autostart + reboot test | DELL | ☐ | |
+| D1 driver + `nvidia-smi` | DELL | ☑ | GTX 1660 Ti, 6144 MiB, driver 621.47 (CUDA UMD 13.5). No update needed. |
+| D2 llama.cpp CUDA build | DELL | ☑ | release tag: **b12974** (CUDA 12.4 x64, commit 72a780e6a). SHA-256 of both zips verified. See note 1. |
+| D3 MedGemma 2 E4B Q4_K_M GGUF | DELL | ☑ | repo/file: `ggml-org/medgemma-2-E4B-it-GGUF` / `medgemma-2-E4B-it-Q4_K_M.gguf` (5.25 GiB). SHA-256 verified. See note 2. |
+| D4 GATE 1 llama-bench | DELL | ☑ borderline | pp512 / pp4096 / tg128: **431.0 / 394.7 / 49.5** (`-fa 1 -ub 512`). pp4096 is 1.3% under the 400 target; pp512 and tg128 pass; no OOM. First run (185 pp) was power-capped, fixed (note 3). Full table in [Dell measurements](#dell-measurements). |
+| D5 GATE 2 llama-server @16k | DELL | ☑ | offloaded 43/43 layers, `-c 16384`, flash attention on, no OOM. VRAM used: **3735 MiB / 6144 MiB** (whole GPU). See note 4. |
+| D6 network + firewall (A or B) | DELL + MAC | ☑ Dell side | option: **A (Tailscale)**. Dell 100.64.51.118, Mac 100.84.248.30. Rule "llama-server from Mac only" is on (remote = Mac only); no other inbound rule for `llama-server.exe`. Request without a key → 401. See note 5. Mac checks it in M1. |
+| D7 power + autostart + reboot test | DELL | ☑ | Never sleep/hibernate on AC, lid close on AC = do nothing, logon task `llama-server` (highest privileges). Reboot test: see [Dell measurements](#dell-measurements). |
 | M1 GATE 3 reach Dell, key enforced, port closed to others | MAC | ☐ | |
 | M2 structured-output smoke test | MAC | ☐ | tok/s: |
+
+### Dell notes (2026-12-04): how the Dell setup differs from the steps above
+
+1. **D2.** `releases/latest` now points to `v1.1.0`, which has no binaries (only `nightly-tag.txt`). The Windows CUDA
+   builds are published as numbered `bNNNNN` pre-releases. Pick the newest `b` tag that has
+   `llama-bNNNNN-bin-win-cuda-12.4-x64.zip` and the matching `cudart-...-cuda-12.4-x64.zip`.
+2. **D3.** The `ggml-org` GGUF repo is **not gated**. It downloads without `hf auth login`, a token or Python 3.12.
+   The HAI-DEF terms still apply to use, and the user accepts them on `google/medgemma-2-E4B-it`. A plain `curl`
+   download stalled on the US CDN, so the official CLI was used instead, through the existing `uv`:
+   `uvx --python 3.12 --from "huggingface_hub[hf_xet]" hf download ...` (~6 MB/s).
+3. **D4.** Prompt processing is limited by a capped GPU clock, not by the model. With Windows power mode already at
+   Best performance, the GPU boosts to 1455 MHz for a few seconds and then stays at 855 MHz. Suspects, all (USER):
+   the Dell Power Manager thermal mode, the charger's wattage (the battery was charging at 42%), or a lower-wattage
+   charger. llama.cpp also warns that the 1660 Ti has no tensor cores. A source build with `GGML_CUDA_FORCE_MMQ=ON`
+   is a later option if the power fix is not enough.
+   **Fixed:** the user set Dell Power Manager to Ultra Performance and rebooted. Prompt speed roughly doubled
+   (pp4096 185 → 395); the GPU now runs at ~1875 MHz and ~43 W under load.
+4. **D5.** `start-server.cmd` passes `--api-key-file C:\llm\api-key.txt` instead of `--api-key %KEY%`, so the key
+   does not appear in the process command line. The key file's ACL allows only the Dell user. The script binds to
+   the Dell's Tailscale IP and waits up to ~5 min for that address at logon, because Tailscale can start after the
+   task.
+5. **D6.** The firewall rule is narrower than the one in D6: remote address = the Mac's Tailscale IP,
+   `-InterfaceAlias Tailscale`, `-Program C:\llm\llama-server.exe`, any profile. The Tailscale adapter's network
+   category is not relied on. The script also disables any broad inbound rule Windows creates for
+   `llama-server.exe` if someone clicks Allow on the first-run pop-up.
+
+## Dell measurements
+
+Measured 2026-12-04 on the Dell G3 15 3500, plugged in.
+
+**GPU and driver** (`nvidia-smi`):
+```
+| NVIDIA-SMI 621.47                 KMD Version: 621.47        CUDA UMD Version: 13.5     |
+|   0  NVIDIA GeForce GTX 1660 Ti   WDDM  |   00000000:01:00.0 Off |                  N/A |
+```
+
+**llama.cpp release:** `b12974` (Windows CUDA 12.4 x64 build, commit `72a780e6a`).
+
+**Model:** repo `ggml-org/medgemma-2-E4B-it-GGUF`, file `medgemma-2-E4B-it-Q4_K_M.gguf` (5.25 GiB).
+
+**llama-bench** (server stopped first; the 6 GB card cannot hold both):
+```
+C:\llm\llama-bench.exe -m C:\llm\models\medgemma-2-E4B-it-Q4_K_M.gguf -ngl 99 -p 512,4096 -n 128 -fa 0,1 -ub 512,1024
+```
+| model                          |       size |     params | backend    | ngl | n_ubatch |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | -------: | --: | --------------: | -------------------: |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |      512 |   0 |           pp512 |        432.29 ± 1.55 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |      512 |   0 |          pp4096 |        393.79 ± 1.46 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |      512 |   0 |           tg128 |         49.16 ± 0.12 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |      512 |   1 |           pp512 |        431.00 ± 0.40 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |      512 |   1 |          pp4096 |        394.71 ± 1.24 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |      512 |   1 |           tg128 |         49.49 ± 0.35 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |     1024 |   0 |           pp512 |        422.15 ± 0.49 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |     1024 |   0 |          pp4096 |        373.44 ± 1.60 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |     1024 |   0 |           tg128 |         46.08 ± 0.16 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |     1024 |   1 |           pp512 |        417.38 ± 3.47 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |     1024 |   1 |          pp4096 |        382.12 ± 1.30 |
+| gemma4 E4B Q4_K - Medium       |   5.25 GiB |     7.52 B | CUDA       |  99 |     1024 |   1 |           tg128 |         46.80 ± 0.11 |
+
+build: 72a780e6a (12974)
+
+**Chosen flags:** `-fa on -ub 512` (best pp4096, 394.7; also the best tg128, 49.5). The full line in
+`C:\llm\start-server.cmd`:
+```
+llama-server.exe -m C:\llm\models\medgemma-2-E4B-it-Q4_K_M.gguf -ngl 99 -fa on -ub 512 -c 16384 --parallel 1
+  --host 100.64.51.118 --port 8080 --api-key-file C:\llm\api-key.txt --no-webui
+```
+`-fa on` is the server syntax in this build (`-fa, --flash-attn [on|off|auto]`, default `auto`). `-ub 512` is the
+default, written out so the choice is visible. **Gate 1 is borderline:** pp4096 is 394.7, 1.3% under the 400 target.
+
+**Offload log line** (this build hides it at the default log level; seen once with `-lv 4` on 127.0.0.1, with no
+requests sent; the verbose flag is not in `start-server.cmd`):
+```
+load_tensors: offloaded 43/43 layers to GPU
+load_tensors:        CUDA0 model buffer size =  3167.22 MiB
+load_tensors:   CPU_Mapped model buffer size =  2205.00 MiB   (per-layer embedding tables, kept in RAM by design)
+llama_context: flash_attn            = enabled
+llama_kv_cache:      CUDA0 KV buffer size =   256.00 MiB  (+ 40.00 MiB)
+```
+
+**VRAM used** with the server running at `-c 16384`: **3735 MiB / 6144 MiB** for the whole GPU (llama.cpp's own
+estimate: 3588 MiB = 3167 model + 296 KV cache + 125 compute). About 2.4 GB free.
+
+**Power mode:** Windows plan "Ultimate Power Plan", power mode overlay **Best performance** (on AC and battery),
+Dell Power Manager **Ultra Performance** (set by the user). Sleep and hibernate on AC: never. Lid close on AC: do
+nothing. On AC power. Under load the GPU runs at ~1875 MHz and ~43 W (it was capped at 855 MHz / ~30 W before).
+
+**Restart result: PASS.** The user restarted the Dell after the flag change. It booted at 17:31:08; the user logged
+in and the logon task ran at 17:31:30. llama-server (with `-fa on -ub 512`) was up at 17:31:52 and loaded the model
+in ~14 s. `curl http://100.64.51.118:8080/health` → `{"status":"ok"}`. `/v1/models` without the key → 401, with the
+key → 200. VRAM 3736 MiB / 6144 MiB. (An earlier reboot at 16:58, before the flag change, also auto-started it.)
