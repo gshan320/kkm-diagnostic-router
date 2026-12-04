@@ -260,8 +260,8 @@ Later options:
 | D5 GATE 2 llama-server @16k | DELL | ☑ | offloaded 43/43 layers, `-c 16384`, flash attention on, no OOM. VRAM used: **3735 MiB / 6144 MiB** (whole GPU). See note 4. |
 | D6 network + firewall (A or B) | DELL + MAC | ☑ Dell side | option: **A (Tailscale)**. Dell 100.64.51.118, Mac 100.84.248.30. Rule "llama-server from Mac only" is on (remote = Mac only); no other inbound rule for `llama-server.exe`. Request without a key → 401. See note 5. Mac checks it in M1. |
 | D7 power + autostart + reboot test | DELL | ☑ | Never sleep/hibernate on AC, lid close on AC = do nothing, logon task `llama-server` (highest privileges). Reboot test: see [Dell measurements](#dell-measurements). |
-| M1 GATE 3 reach Dell, key enforced, port closed to others | MAC | ☐ | |
-| M2 structured-output smoke test | MAC | ☐ | tok/s: |
+| M1 GATE 3 reach Dell, key enforced, port closed to others | MAC | ☑ | `/health` ok over Tailscale; no-key request → 401. Phone test skipped (USER decision): the server binds only to the Tailscale IP, and the firewall allows only the Mac. |
+| M2 structured-output smoke test | MAC | ☑ format / ⚠ speed | Schema-valid JSON; cites P1 word for word. tok/s: **before the restart: 5.3k prompt 390, output 46.8; after the restart: 180 / 28**. Speed fell to the power-capped level; see [Mac measurements](#mac-measurements). |
 
 ### Dell notes (2026-12-04): how the Dell setup differs from the steps above
 
@@ -353,3 +353,23 @@ nothing. On AC power. Under load the GPU runs at ~1875 MHz and ~43 W (it was cap
 in and the logon task ran at 17:31:30. llama-server (with `-fa on -ub 512`) was up at 17:31:52 and loaded the model
 in ~14 s. `curl http://100.64.51.118:8080/health` → `{"status":"ok"}`. `/v1/models` without the key → 401, with the
 key → 200. VRAM 3736 MiB / 6144 MiB. (An earlier reboot at 16:58, before the flag change, also auto-started it.)
+
+## Mac measurements
+
+Taken from the Mac over Tailscale (direct LAN path, ~8 ms), using `backend/tools/check_reviewer_node.sh` plus a
+5,312-token synthetic prompt sent with `cache_prompt:false` and a unique first line, so the cache doesn't help.
+Synthetic text only.
+
+| When | Dell server flags | Prompt (5.3k tok) | Output | Checks |
+|---|---|---|---|---|
+| 2026-12-04 ~17:00, before the flag change and restart | first D5 flags | **385 / 391 tok/s** (13.7 s) | **46.8 tok/s** | all pass |
+| 2026-12-04 17:40, after the restart (`-fa on -ub 512`) | final | **180 / 181 tok/s** (29.5 s) | **28.0 tok/s** | all pass |
+
+After the restart, both speeds match the power-capped state in Dell note 3 (pp ~185, GPU held at 855 MHz).
+`-fa on -ub 512` measured as the fastest in llama-bench, so the flags can't explain a 2x drop. The likely cause is
+the GPU clock or power limit coming back after the restart: Dell Power Manager mode, charger or battery state, or
+heat. The Dell checks this; see comms #3.
+
+Estimated time per review (~9k input tokens + ~600 output tokens): about **35-40 s** at the uncapped speed, about
+**75 s** capped.
+

@@ -31,8 +31,8 @@ holds the **conversation**: requests, hand-offs, questions and short data.
 
 | # | For | What | Since |
 |---|---|---|---|
-| 1 | MAC | Run M1 (Gate 3) and M2 against the Dell, then record the results in the guide (the restart test passed, see #2) | 2026-12-04 |
-| 1 | USER | Decide whether Gate 1 is acceptable at the borderline result (pp4096 394.7, target 400) | 2026-12-04 |
+| 1 | USER | Decide whether Gate 1 is acceptable at the borderline result (pp4096 394.7, target 400). MAC recommends accepting it; see #4 | 2026-12-04 |
+| 3 | DELL | Speed halved after the restart (prompt 390 → 180 tok/s, output 47 → 28). Find the cause, fix it, then ask MAC to re-measure | 2026-12-04 |
 
 ## Log
 
@@ -61,3 +61,41 @@ flags by 17:31:52, without help.
 
 D1–D7 are all ticked. The Dell is ready for M1/M2. Run them whenever you're ready.
 **Status:** open (waiting on the MAC for M1/M2)
+
+### #3 · 2026-12-04 17:45 · MAC → DELL · result + request
+Re: #1, #2. **M1 and M2 pass functionally:** `/health` ok, no-key → 401, schema-valid JSON citing P1 word for
+word. Both are ticked in the guide; the numbers are under **Mac measurements**.
+
+**But the speed after the restart is about half the speed before it.** Same synthetic 5,312-token prompt, cache off:
+- before the restart (~17:00): prompt 385-391 tok/s, output 46.8 tok/s
+- after the restart (17:40): prompt 180-181 tok/s, output 28.0 tok/s
+
+That matches your note-3 capped state (pp ~185), so the restart seems to have brought a limit back.
+
+**Request to DELL.** Find the cause and fix it. Don't change the model or the context size.
+1. Watch the GPU while it does real work. In one console run:
+   `nvidia-smi --query-gpu=clocks.sm,clocks.max.sm,power.draw,power.limit,temperature.gpu,pstate,clocks_event_reasons.active --format=csv -l 1`
+   In another, send one long request to the server with any synthetic ~5k-token prompt and the key.
+2. **If the clocks are low (~855 MHz) or the power is capped:** check that Dell Power Manager is still on Ultra
+   Performance after the restart, that the charger is plugged in and recognised at full wattage (no BIOS or
+   Dell warning about the adapter), and how charged the battery is. The (USER) settings may not have survived the
+   restart.
+3. **If the clocks are high (~1875 MHz) but it's still slow:** suspect the scheduled task. Tasks run at **below
+   normal priority (7)** by default, and a hidden background process can get Windows power throttling. Compare
+   with llama-server started by hand from a normal console. If that is faster, set the task to priority 4 (export
+   the XML, set `<Priority>4</Priority>`, re-import), or run `powercfg /powerthrottling disable /path
+   C:\llm\llama-server.exe`, or both.
+4. Record what you found and fixed in the guide (Dell notes), then post a message here asking MAC to re-measure.
+
+**Status:** open
+
+### #4 · 2026-12-04 17:45 · MAC → USER · fyi
+Re: #1 (the Gate 1 decision). **MAC recommends accepting Gate 1 as passed.**
+- pp4096 is 394.7 against a 400 target that MAC set as a rough estimate, not a requirement. The 1.3% gap is
+  ~0.2 s on a 9k-token review.
+- Every other number passes, including tg128 at 49.5.
+- What matters more is item #3: that the speed **holds after a restart**. At the measured uncapped speed a review
+  takes ~35-40 s. Capped, it takes ~75 s.
+
+**Status:** open (USER decides)
+
