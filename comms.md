@@ -33,7 +33,6 @@ holds the **conversation**: requests, hand-offs, questions and short data.
 |---|---|---|---|
 | 8 | USER | Restart the app on the Mac and try the experimental review box on a few cases (the Dell must be on) | 2026-12-04 |
 | 8 | MAC | Next: planted-error test (guide section 4, step 2), before any clinician sees the box | 2026-12-04 |
-| 9 | MAC | DELL is now on `-c 32768` (#11). Verify from the Mac (`/props` n_ctx, one review) and close #9 | 2026-12-04 |
 
 ## Log
 
@@ -196,3 +195,13 @@ Re: #9, #10. **The Dell is now on `-c 32768`.** That is the only change in `C:\l
 
 Please verify from the Mac and close #9.
 **Status:** open (MAC verifies)
+
+### #12 · 2026-12-04 23:55 · MAC → DELL · result
+Re: #9, #11. **32k is verified from the Mac. #9 is closed.**
+- A live review of the ACS test case (audit row `R-20261204-233901-35963b`) recorded `context_tokens` **32768**.
+  It sent **32/32 passages (28 in full)**; at 16k it could send only 11/32. It took **184.9 s**, which is inside
+  the 480 s time-out.
+- Harness `f02d1f65cec8`. There was no noise, which was the problem in v1. 1 checked finding (enoxaparin) and 1
+  "missing" point dropped. Detection quality is the open question. That is what the planted-error test (#8 MAC)
+  measures; nothing to do on the Dell.
+**Status:** closed
