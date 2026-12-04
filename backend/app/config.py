@@ -317,9 +317,10 @@ REVIEWER_URL = os.getenv("REVIEWER_URL", "").rstrip("/")
 # in a plain-text file. Set it here only on a machine without a Keychain.
 REVIEWER_API_KEY = os.getenv("REVIEWER_API_KEY", "")
 REVIEWER_KEYCHAIN_SERVICE = os.getenv("REVIEWER_KEYCHAIN_SERVICE", "kkm-reviewer-key")
-# The Dell's GPU is capped by its worn battery: ~180 tok/s in, ~25 tok/s out, so
-# a ~9k-token review takes ~75 s. 240 s leaves room for one queued review.
-REVIEWER_TIMEOUT_S = float(os.getenv("REVIEWER_TIMEOUT_S", "240"))
+# The Dell's GPU is capped by its worn battery. At -c 32768 (comms #11) a full
+# ~25k-token review reads at ~133 tok/s and writes at ~19 tok/s: ~3.5-4.5 min.
+# 480 s leaves headroom; the UI polls for up to 10 min.
+REVIEWER_TIMEOUT_S = float(os.getenv("REVIEWER_TIMEOUT_S", "480"))
 # 8 findings used ~1,040 tokens on a real report; the schema allows ~2.5k at most.
 REVIEWER_MAX_TOKENS = int(os.getenv("REVIEWER_MAX_TOKENS", "2500"))
 # Fallback only: the reviewer reads the Dell's real context (llama-server -c)
