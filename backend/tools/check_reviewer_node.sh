@@ -55,6 +55,6 @@ if t:
 sys.exit(0 if ok else 1)
 PY
 
-echo "MANUAL  from a phone on the same Wi-Fi, open $BASE/health - it must NOT respond (firewall)."
+echo "MANUAL  phone on the same Wi-Fi with Tailscale OFF: open http://<dell-LAN-ip>:$PORT/health - it must NOT respond (firewall)."
 [[ $fails -eq 0 ]] && echo "RESULT  all automatic checks passed" || echo "RESULT  $fails check(s) failed"
 exit $fails
