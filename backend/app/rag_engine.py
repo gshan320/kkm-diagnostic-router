@@ -3909,7 +3909,8 @@ _DOSE_IN_TEXT = re.compile(
 
 
 def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = "",
-                       paediatric: bool | None = None) -> tuple[str, str]:
+                       paediatric: bool | None = None, age: float | None = None,
+                       patient: str = "", pregnant: bool = False) -> tuple[str, str]:
     """A verbatim sentence from the retrieved guideline that names this drug AND
     a dose. FUKKM carries general dosing; an indication-specific loading dose
     lives only in the CPG, so aspirin 300mg in ACS can be verified from nowhere
@@ -3970,6 +3971,10 @@ def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = ""
                     break
                 if len(text) < 12 or cards.purpose_mismatch(text, stated):
                     break
+                # 2026-12-04: "a reduced dose ... in patients aged >=75 years"
+                # was taken as a 58-year-old's ACS enoxaparin dose.
+                if dosing.population_mismatch(text, age, patient, pregnant):
+                    break
                 child_words = bool(re.search(r"\bchild|paediatric|pediatric|infant|/\s*kg", text, re.I))
                 adult_only = bool(re.search(r"\badult", text, re.I)) and not child_words
                 fit = (child_words and not adult_only) if paediatric else not (child_words and not
@@ -3981,6 +3986,22 @@ def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = ""
                     best = (score, text, f"{title} p{page}" if page else title)
                 break
     return (best[1], best[2]) if best else ("", "")
+
+
+def _drug_clause(text: str, drug_name: str) -> str:
+    """The part of a guideline window that speaks of THIS drug: from its first
+    mention to the next mention of another formulary drug. "Aspirin 300mg ...
+    AND Clopidogrel 300mg ... ticagrelor 180mg" must not make ticagrelor's
+    180 mg look low against clopidogrel's 300 mg (2026-12-04)."""
+    aliases = _drug_aliases(drug_name)
+    if not aliases or not text:
+        return ""
+    own = _alias_pattern(aliases).search(text)
+    if not own:
+        return ""
+    stops = [s for s, _e, name in formulary.mention_spans(text)
+             if s > own.end() and name not in aliases and not _alias_pattern(aliases).fullmatch(name)]
+    return text[own.start():min(stops) if stops else len(text)]
 
 
 def _clip(text: str, n: int) -> str:
@@ -4015,29 +4036,52 @@ def _check_dosing(
     no_regimen: list[str] = []
     cs = _cards_for(diagnostic, req)
     primary = str(diagnostic.primary_diagnosis.condition or "").strip()
+    working = indications.concepts(primary) if primary.lower() not in _NO_DIAGNOSIS else set()
+    patient_text = _intake_text(req)
+    below_alarms: list[str] = []
+
+    def for_working(text: str) -> bool:
+        return bool(working) and bool(indications.mentions(working, text, symmetric=True))
 
     for drug in diagnostic.drug_recommendations:
         stated = _stated_dose(drug, req)
 
         match = _formulary_for(drug, req)
         sources: list[tuple[str, str]] = []
+        # FUKKM dose lines numbered for the working diagnosis's indication
+        # (2026-12-04: enoxaparin's prophylaxis line "matched" an ACS).
+        specific: dict[str, str] = {}
+        shown: dict[str, str] = {}
         if match:
-            # EVERY formulation, not just the selected one: strengths differ and
-            # the right one may not be the one the route picked.
             for e in match.entries:
-                if e.dosage.strip():
-                    sources.append((f"FUKKM {e.fukkm_no}", e.dosage))
-            drug.dose_source_fukkm = f"{_clean_quote(match.best.dosage)}  [{match.best.citation}]"
+                seg, lab = dosing.segment_for_indication(e.indication, e.dosage, for_working)
+                if seg:
+                    specific[f"FUKKM {e.fukkm_no}"] = seg
+                    shown[f"FUKKM {e.fukkm_no}"] = f"For indication {lab}: {seg}"
+            # EVERY formulation, not just the selected one: strengths differ and
+            # the right one may not be the one the route picked. When any of
+            # them numbers a line for this indication, the other lines (other
+            # indications) are not this patient's dose.
+            for e in match.entries:
+                label = f"FUKKM {e.fukkm_no}"
+                if label in specific:
+                    sources.append((label, specific[label]))
+                elif e.dosage.strip() and not specific:
+                    sources.append((label, e.dosage))
+            best_label = match.best.citation
+            drug.dose_source_fukkm = f"{_clean_quote(shown.get(best_label, match.best.dosage))}  [{best_label}]"
 
         purpose = " ".join(str(getattr(drug, f, "") or "") for f in ("indication", "adult_dose", "paediatric_dose",
                                                                       "frequency", "duration"))
-        cpg_text, cpg_ref = _cpg_dose_sentence(str(drug.drug_name or ""), chunks, purpose, paediatric)
+        cpg_text, cpg_ref = _cpg_dose_sentence(str(drug.drug_name or ""), chunks, purpose, paediatric,
+                                               req.age, patient_text, bool(req.pregnant))
         if not cpg_text and cs:
             # The diagnosis's card may hold the regimen even when the page with
             # it was not retrieved.
             hit = cards.has_dose(cs, _drug_aliases(str(drug.drug_name or "")) | {
                 str(drug.drug_name or "").lower()}, purpose, age=req.age)
-            if hit is not None:
+            if hit is not None and not dosing.population_mismatch(hit.quote, req.age, patient_text,
+                                                                  bool(req.pregnant)):
                 cpg_text, cpg_ref = hit.quote, hit.where
         if cpg_text:
             sources.append((cpg_ref or "CPG", cpg_text))
@@ -4049,7 +4093,8 @@ def _check_dosing(
         if match and verdict.matched_source.startswith("FUKKM "):
             used = next((e for e in match.entries if f"FUKKM {e.fukkm_no}" == verdict.matched_source), None)
             if used is not None:
-                drug.dose_source_fukkm = f"{_clean_quote(used.dosage)}  [{used.citation}]"
+                drug.dose_source_fukkm = (f"{_clean_quote(shown.get(used.citation, used.dosage))}  "
+                                          f"[{used.citation}]")
         # 2026-11-15: the condition's guideline dose OUTRANKS the formulary's
         # general range. "240 - 480 mg" was VERIFIED against FUKKM's 6 - 12 year
         # band while the dengue CPG gives 10 mg/kg/dose (200 mg at 20 kg) -
@@ -4064,13 +4109,32 @@ def _check_dosing(
                 problems.append((dosing.EXCEEDS_GUIDELINE,
                                  f"{over} for this condition [{cpg_ref}]: \"{_clip(cpg_text, 260)}\". The guideline's "
                                  "dose for the diagnosis outranks the formulary's general range."))
+        # BELOW the dose for this condition: only against a source specific to
+        # it (the guideline sentence, the FUKKM line for this indication).
+        if not any(st == dosing.EXCEEDS_GUIDELINE for st, _ in problems):
+            candidates = [(_drug_clause(cpg_text, str(drug.drug_name or "")), cpg_ref or "CPG")] + [
+                (t, lab) for lab, t in list(specific.items())[:1]]
+            for raw, ref in candidates:
+                if not raw:
+                    continue
+                under = dosing.below(stated, raw, req.weight_kg, paediatric, req.age)
+                if under:
+                    problems.append((dosing.BELOW_CONDITION_DOSE,
+                                     f"{under} for this condition [{ref}]: \"{_clip(raw, 200)}\""))
+                    break
         # Frequency (the 2026-10-09 ACS review: enoxaparin OD was "verified"
         # against a twice-daily regimen because only the amount was read).
-        freq_note = _frequency_check(drug, sources, verdict.matched_source, cpg_text, paediatric, req.age)
+        freq_note = _frequency_check(drug, sources, verdict.matched_source or next(iter(specific), ""),
+                                     cpg_text, paediatric, req.age)
         if freq_note:
             problems.append(freq_note)
+        if any(st == dosing.BELOW_CONDITION_DOSE for st, _ in problems):
+            # The "below" sentence says it better than the generic "not within".
+            problems = [(st, t) for st, t in problems if st != dosing.DIFFERS_FROM_SOURCE
+                        or t.startswith("Frequency")]
         if problems:
-            rank = [dosing.EXCEEDS_GUIDELINE, dosing.EXCEEDS_MAXIMUM, dosing.DIFFERS_FROM_SOURCE]
+            rank = [dosing.EXCEEDS_GUIDELINE, dosing.EXCEEDS_MAXIMUM, dosing.BELOW_CONDITION_DOSE,
+                    dosing.DIFFERS_FROM_SOURCE]
             worst = min((s for s, _ in problems), key=rank.index)
             # A verified AMOUNT stays named, so the reader sees which part is wrong.
             prefix = f"Amount matches {verdict.matched_source}; " if verdict.status == dosing.VERIFIED else ""
@@ -4083,7 +4147,8 @@ def _check_dosing(
             kinds = {q.kind for q in dosing.parse(stated)}
             kind = kinds.pop() if len(kinds) == 1 else None
             matched_text = next((raw for label, raw in sources if label == verdict.matched_source), "")
-            for raw, ref in ((cpg_text, cpg_ref), (matched_text, verdict.matched_source)):
+            seg_label, seg_text = next(iter(specific.items()), ("", ""))
+            for raw, ref in ((cpg_text, cpg_ref), (matched_text, verdict.matched_source), (seg_text, seg_label)):
                 worked = dosing.for_patient(raw, req.weight_kg, paediatric, req.age, kind) if raw else ""
                 if worked:
                     drug.dose_for_patient = f"{worked} [{ref or 'source'}]"
@@ -4113,12 +4178,16 @@ def _check_dosing(
                               f"document gives a fluid regimen for {primary}")
         if verdict.status in (dosing.EXCEEDS_MAXIMUM, dosing.EXCEEDS_GUIDELINE):
             alarms.append(f"{drug.drug_name}: {verdict.detail}")
+        elif verdict.status == dosing.BELOW_CONDITION_DOSE:
+            below_alarms.append(f"{drug.drug_name}: {verdict.detail}")
         elif verdict.status != dosing.VERIFIED:
             unverified.append(f"{drug.drug_name} ({verdict.status.replace('_', ' ').lower()})")
 
     notes: list[str] = []
     if alarms:
         notes.append(_sentence("DOSE ABOVE ITS SOURCE - " + "; ".join(a.rstrip(". ") for a in alarms)))
+    if below_alarms:
+        notes.append(_sentence("DOSE BELOW THIS CONDITION'S DOSE - " + "; ".join(a.rstrip(". ") for a in below_alarms)))
     if regimen:
         notes.append(_sentence("DOSE IS THE GENERAL RANGE, NOT THIS CONDITION'S REGIMEN - "
                                + "; ".join(r.rstrip(". ") for r in regimen)))

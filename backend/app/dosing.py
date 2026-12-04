@@ -108,10 +108,25 @@ def _num(raw: str) -> float:
     return float(raw.replace(",", "."))
 
 
+# PDF extraction splits decimals: the ACS CPG p143 reads "0. 75 - 1. 0mg / kg",
+# which parsed as "0mg/kg" and printed "the source's dose is 0 mcg" on
+# 2026-12-04. A digit, a full stop, a space and a digit that runs into a unit,
+# a range or a "/kg" is one number.
+_SPLIT_DECIMAL = re.compile(
+    rf"(?<=\d)\.\s+(?=\d+(?:\s*(?:-|–|to)\s*\d+(?:\.\s*\d+)?)?\s*(?:{_ALL_UNITS}|/\s*kg)\b"
+    rf"|\d+\s*(?:-|–|to)\s*\d)", re.IGNORECASE)
+
+
+def mend_decimals(text: str) -> str:
+    """"0. 75 - 1. 0mg / kg" -> "0.75 - 1.0mg / kg"."""
+    return _SPLIT_DECIMAL.sub(".", text or "")
+
+
 def parse(text: str) -> list[Quantity]:
     """Every dose quantity in a piece of text, canonicalised."""
     if not text:
         return []
+    text = mend_decimals(text)
     out: list[Quantity] = []
     consumed: list[tuple[int, int]] = []
 
@@ -342,7 +357,7 @@ def above(model_dose: str, source_text: str, weight_kg: float | None, paediatric
     gives, or "" - comparable quantities only, after cohort and age-band
     segmentation. Used for a guideline's condition-specific dose, which
     outranks the formulary's general range for this condition."""
-    text, specific = segment_for_cohort(source_text, paediatric)
+    text, specific = segment_for_cohort(mend_decimals(source_text), paediatric)
     if specific and not text.strip():
         return ""
     if paediatric:
@@ -365,6 +380,159 @@ def above(model_dose: str, source_text: str, weight_kg: float | None, paediatric
                     + (f" this source gives for {weight_kg:g} kg" if weight_kg and any(q.per_kg for q in src) else
                        " this source gives"))
     return ""
+
+
+BELOW_CONDITION_DOSE = "BELOW_CONDITION_DOSE"
+_RATE = re.compile(r"/\s*(?:min|minute|h|hr|hour)s?\b|per\s*(?:min|minute|hour)\b|infusion", re.IGNORECASE)
+
+
+def below(model_dose: str, source_text: str, weight_kg: float | None, paediatric: bool,
+          age: float | None = None, margin: float = 0.20) -> str:
+    """How the stated dose falls BELOW every dose the source gives, or "".
+
+    Only for a source that is specific to this patient's condition: the
+    guideline's own sentence, or the FUKKM dose line numbered for the working
+    diagnosis's indication. Enoxaparin 40 mg once daily (the prophylaxis dose)
+    for an ACS whose line is "1 mg/kg every 12 hours" was printed as ABOVE its
+    source on 2026-12-04. Conservative: the stated amount must be under the
+    SMALLEST comparable amount in the text (a loading dose beside a maintenance
+    dose never makes the maintenance dose look low)."""
+    text, specific = segment_for_cohort(mend_decimals(source_text), paediatric)
+    if specific and not text.strip():
+        return ""
+    if paediatric:
+        text, laddered = segment_for_age(text, age)
+        if laddered and not text:
+            return ""
+    if is_titrated(text):
+        return ""
+    # A rate ("5 - 10 mcg/min" GTN infusion) and a single dose (a 0.3 - 0.6 mg
+    # sublingual tablet) are different regimens, not a low and a high dose.
+    if bool(_RATE.search(model_dose or "")) != bool(_RATE.search(text)):
+        return ""
+    src = [q for q in parse(text) if not q.is_max]
+    stated = [q for q in parse(model_dose) if not q.is_max]
+    for want in stated:
+        w = want.absolute(weight_kg)
+        if w is None:
+            continue
+        lows = [h.low for h in (q.absolute(weight_kg) for q in src) if h is not None and h.kind == w.kind]
+        if not lows:
+            continue
+        floor = min(lows)
+        if floor > 0 and w.high < floor * (1 - margin):
+            return (f"{want.text} is below the {_amount(floor, floor, w.kind)} this source gives"
+                    + (f" for {weight_kg:g} kg" if weight_kg and any(q.per_kg for q in src) else ""))
+    return ""
+
+
+# ------------------------------------------------- population of a dose text
+# A dose sentence written for a sub-population is not this patient's dose
+# unless the intake puts the patient in it. The ACS CPG p143 sentence "a
+# reduced dose of enoxaparin of 0.75 - 1.0mg/kg twice daily should be used in
+# patients aged >=75 years" was applied to a 58-year-old on 2026-12-04.
+_AGE_FLOOR = re.compile(
+    r"(?:aged?|patients?|those|adults?|individuals?)\s*(?:of\s*)?(?:≥|>=|>|over|above|more than|older than)\s*"
+    r"(\d{2,3})\s*(?:years?|yrs?|y)?\b"
+    r"|(?:≥|>=)\s*(\d{2,3})\s*(?:years?|yrs?)\b"
+    r"|(\d{2,3})\s*(?:years?|yrs?)\s*(?:old\s*)?(?:and|or)\s*(?:above|over|older)\b",
+    re.IGNORECASE)
+_ELDERLY = re.compile(r"\b(?:elderly|older (?:adults|patients|people))\b", re.IGNORECASE)
+_RENAL = re.compile(
+    r"renal (?:impairment|insufficiency|failure|dysfunction)|kidney (?:impairment|disease|failure)|"
+    r"\bcr\s*cl\b|creatinine clearance|\begfr\b|dialysis|\bckd\b", re.IGNORECASE)
+_HEPATIC = re.compile(r"hepatic (?:impairment|insufficiency|failure)|liver (?:impairment|failure|disease)|cirrho",
+                      re.IGNORECASE)
+_PREGNANT = re.compile(r"(?<!non-)(?<!non )\bpregnan(?:t|cy)\b|\bantenatal\b|\bpostnatal\b|\bpostpartum\b",
+                       re.IGNORECASE)
+
+
+def population_mismatch(text: str, age: float | None, patient_text: str = "",
+                        pregnant: bool = False) -> str:
+    """Why a dose text is written for a population this patient is not in,
+    or "". Renal, hepatic and pregnancy qualifiers count as a mismatch unless
+    the intake mentions them: an unrecorded condition is not assumed."""
+    t = text or ""
+    if age is not None:
+        for m in _AGE_FLOOR.finditer(t):
+            floor = float(next(g for g in m.groups() if g))
+            if age < floor:
+                return f"written for patients aged {floor:g} years and over"
+        if _ELDERLY.search(t) and age < 65:
+            return "written for elderly patients"
+    p = patient_text or ""
+    if _RENAL.search(t) and not _RENAL.search(p) and not re.search(r"\baki\b|renal|kidney", p, re.I):
+        return "written for renal impairment, which the intake does not record"
+    if _HEPATIC.search(t) and not _HEPATIC.search(p):
+        return "written for hepatic impairment, which the intake does not record"
+    if _PREGNANT.search(t) and not pregnant:
+        return "written for pregnancy, and the patient is not recorded as pregnant"
+    return ""
+
+
+# ------------------------------------------- FUKKM dose line per indication
+# 321 of 1,686 FUKKM entries number their indications and their dose lines
+# alike: enoxaparin 566 lists "i. Prophylaxis ... ii. Treatment of VTE ...
+# iii. Acute coronary syndrome" and doses "i. ... 40mg once daily ii. 1.5mg/kg
+# once daily or 1mg/kg twice daily iii. 1 mg/kg every 12 hours". Read as one
+# pool, 40 mg once daily (the prophylaxis line) "matched" an ACS.
+_ROMAN = r"(?:viii|vii|vi|iv|v|iii|ii|i|ix|x)"
+_MARKER = re.compile(rf"(?:(?<=\s)|(?<=^)|(?<=\())\(?({_ROMAN})[.)](?![a-z]\.)(?=\s|[A-Z&,]|$)")
+_GROUP_JOIN = re.compile(r"^\s*(?:&|and|,)\s*$", re.IGNORECASE)
+_TAIL = re.compile(r"KATEGORI PRESKRIBER", re.IGNORECASE)
+_AS_REF = re.compile(rf"^\s*(?:as|see)\s+\(?({_ROMAN})[.)]", re.IGNORECASE)
+
+
+def _numbered(text: str) -> list[tuple[frozenset[str], str]] | None:
+    """[(labels, text)] for a numbered list; labels joined by '&' share one
+    text ("i) & ii) ADULT: ..."). None when the numbering restarts or skips,
+    which means the list cannot be aligned safely."""
+    t = text or ""
+    found = [m for m in _MARKER.finditer(t)
+             if not re.search(r"\b(?:as|see)\s*\(?$", t[max(0, m.start() - 5):m.start()], re.IGNORECASE)]
+    if len(found) < 2:
+        return None
+    out: list[tuple[frozenset[str], str]] = []
+    group: list[str] = []
+    for i, m in enumerate(found):
+        group.append(m.group(1).lower())
+        end = found[i + 1].start() if i + 1 < len(found) else len(t)
+        body = t[m.end():end]
+        if i + 1 < len(found) and _GROUP_JOIN.match(body):
+            continue
+        tail = _TAIL.search(body)
+        out.append((frozenset(group), (body[:tail.start()] if tail else body).strip()))
+        group = []
+    order = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"]
+    labels = [lab for g, _ in out for lab in sorted(g, key=order.index)]
+    if len(labels) != len(set(labels)) or labels != order[:len(labels)]:
+        return None
+    return out
+
+
+def segment_for_indication(indication: str, dosage: str, matches) -> tuple[str, str]:
+    """(dose text, label) for the numbered indication `matches(text)` accepts,
+    or ("", "") when the entry is not numbered alike or nothing matches. An
+    "As i), for unstable angina" line borrows line i's dose."""
+    ind, dos = _numbered(indication), _numbered(dosage)
+    if not ind or not dos:
+        return "", ""
+    hit = {lab for labels, body in ind if matches(body) for lab in labels}
+    if not hit:
+        return "", ""
+    by_label = {lab: body for labels, body in dos for lab in labels}
+    parts, used = [], []
+    for labels, body in dos:
+        if not labels & hit:
+            continue
+        ref = _AS_REF.match(body)
+        if ref and ref.group(1).lower() in by_label:
+            body = by_label[ref.group(1).lower()] + " " + body
+        parts.append(body)
+        used += sorted(labels & hit, key=["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"].index)
+    if not parts:
+        return "", ""
+    return " ".join(parts).strip(), " & ".join(dict.fromkeys(used))
 
 
 def _unit_word(kind: str) -> str:
@@ -396,7 +564,7 @@ def for_patient(source_text: str, weight_kg: float | None, paediatric: bool, age
     CPG's 10 mg/kg/dose but never said what the right amount was."""
     if not weight_kg or not source_text:
         return ""
-    text, specific = segment_for_cohort(source_text, paediatric)
+    text, specific = segment_for_cohort(mend_decimals(source_text), paediatric)
     if specific and not text.strip():
         return ""
     if paediatric:
@@ -450,7 +618,7 @@ def check(
     cohort_blocked: list[str] = []
 
     for label, raw in sources:
-        text, cohort_specific = segment_for_cohort(raw, paediatric)
+        text, cohort_specific = segment_for_cohort(mend_decimals(raw), paediatric)
         if cohort_specific and not text.strip():
             cohort_blocked.append(label)
             continue

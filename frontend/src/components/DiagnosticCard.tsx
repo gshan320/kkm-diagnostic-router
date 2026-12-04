@@ -566,7 +566,8 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                               drug.dose_verdict === "VERIFIED"
                                 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
                                 : drug.dose_verdict === "EXCEEDS_MAXIMUM" ||
-                                    drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE"
+                                    drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE" ||
+                                    drug.dose_verdict === "BELOW_CONDITION_DOSE"
                                   ? "bg-rose-600 text-white"
                                   : drug.dose_verdict === "DIFFERS_FROM_SOURCE"
                                     ? "bg-amber-300 text-amber-950"
@@ -579,6 +580,8 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                                 ? "EXCEEDS STATED MAXIMUM"
                                 : drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE"
                                 ? "ABOVE GUIDELINE DOSE"
+                                : drug.dose_verdict === "BELOW_CONDITION_DOSE"
+                                ? "BELOW THIS CONDITION'S DOSE"
                                 : drug.dose_verdict === "DIFFERS_FROM_SOURCE"
                                   ? "DIFFERS FROM SOURCE"
                                   : "DOSE NOT VERIFIED"}

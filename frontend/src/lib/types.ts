@@ -253,7 +253,7 @@ export interface DrugRecommendation {
   prescriber_category_meaning: string;
   cautions: string;
   source_id: string;
-  /** Server-set. VERIFIED / EXCEEDS_MAXIMUM / DIFFERS_FROM_SOURCE / NOT_COMPARABLE. */
+  /** Server-set. VERIFIED / EXCEEDS_MAXIMUM / EXCEEDS_GUIDELINE_DOSE / BELOW_CONDITION_DOSE / DIFFERS_FROM_SOURCE / NOT_COMPARABLE. */
   dose_verdict?: string | null;
   dose_verdict_detail?: string;
   /** Authoritative dose text, quoted VERBATIM from FUKKM / the CPG. */

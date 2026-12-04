@@ -442,6 +442,12 @@ def mentioned(text: str) -> list[str]:
     return [k for k in seen if k in idx]
 
 
+def mention_spans(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, generic name) for every formulary drug the text names."""
+    idx, rx = _build_index()
+    return [(m.start(), m.end(), m.group(0).lower()) for m in rx.finditer(text or "") if m.group(0).lower() in idx]
+
+
 def entries_for(generic: str) -> list[Entry]:
     idx, _ = _build_index()
     return idx.get(generic.lower(), [])

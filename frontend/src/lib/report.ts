@@ -83,6 +83,7 @@ const MACHINE_LABELS: Array<[RegExp, string]> = [
   [/NOT_IN_RETRIEVED_SOURCES/g, "not listed in the formulary"],
   [/EXCEEDS_MAXIMUM/g, "exceeds stated maximum"],
   [/DIFFERS_FROM_SOURCE/g, "differs from source"],
+  [/BELOW_CONDITION_DOSE/g, "below this condition's dose"],
   [/NOT_COMPARABLE/g, "not comparable"],
   // Deliberately NOT matching bare "VERIFIED": it is a real English word and a
   // badge label this report prints on purpose.
@@ -440,6 +441,7 @@ const DOSE_LABEL: Record<string, [string, string]> = {
   VERIFIED: ["dose-ok", "DOSE VERIFIED"],
   EXCEEDS_MAXIMUM: ["dose-bad", "EXCEEDS STATED MAXIMUM"],
   EXCEEDS_GUIDELINE_DOSE: ["dose-bad", "ABOVE GUIDELINE DOSE"],
+  BELOW_CONDITION_DOSE: ["dose-bad", "BELOW THIS CONDITION'S DOSE"],
   DIFFERS_FROM_SOURCE: ["dose-warn", "DIFFERS FROM SOURCE"],
   NOT_COMPARABLE: ["dose-grey", "DOSE NOT VERIFIED"],
 };
