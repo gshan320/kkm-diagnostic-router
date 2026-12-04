@@ -287,6 +287,19 @@ Later options:
    `-InterfaceAlias Tailscale`, `-Program C:\llm\llama-server.exe`, any profile. The Tailscale adapter's network
    category is not relied on. The script also disables any broad inbound rule Windows creates for
    `llama-server.exe` if someone clicks Allow on the first-run pop-up.
+6. **Speed after the restart (comms #3).** After the 17:31 restart the GPU is held at **855 MHz** again under load
+   (max 2100). A 5,102-token synthetic prompt ran at 178 tok/s and output at 25 tok/s, matching the Mac's 180 / 28.
+   - **It is not:** heat (58-64 °C), the GPU power limit (80 W allowed, ~28 W drawn, driver reports no active
+     throttle reason), Windows power mode (still Best performance), the llama-server flags, or the task's priority.
+     The cap is the same 855 MHz the bench hit before the power fix.
+   - **The settings are correct:** BIOS `ThermalManagement = UltraPerformance` (read through Dell's BIOS WMI as
+     Admin), `TurboMode = Enabled`, and Dell Power Manager shows Ultra Performance. The charger is the 240 W Dell.
+   - **Most likely cause: the worn battery.** It holds 13.7 Wh of its 68 Wh design (about 20%), and Dell reports
+     "Poor health". It was charging slowly (~1 W) at ~53%. Dell firmware limits the GPU when the battery can't
+     help with peak power. The cap comes and goes: the same battery gave full speed at ~17:00-17:15.
+   - **USER decision (2026-12-04):** accept the capped speed for now and test with the app. Expect about 180 tok/s
+     prompt and 25-28 tok/s output, about 75 s per review. Lasting fix: a new battery. Untested options:
+     BIOS `PrimaryBattChargeCfg = PrimAcUse` (it's `Adaptive` now), or try running without the battery on AC.
 
 ## Dell measurements
 

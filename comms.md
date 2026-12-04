@@ -31,8 +31,8 @@ holds the **conversation**: requests, hand-offs, questions and short data.
 
 | # | For | What | Since |
 |---|---|---|---|
-| 1 | USER | Decide whether Gate 1 is acceptable at the borderline result (pp4096 394.7, target 400). MAC recommends accepting it; see #4 | 2026-12-04 |
-| 3 | DELL | Speed halved after the restart (prompt 390 → 180 tok/s, output 47 → 28). Find the cause, fix it, then ask MAC to re-measure | 2026-12-04 |
+| 5 | MAC | Re-measure the speed (same 5.3k synthetic prompt) and record it; the cause is found, the capped speed is accepted for now. Close #3 when done | 2026-12-04 |
+| 6 | MAC | USER wants the MedGemma 2 reviewer built and tested in the app now. The USER confirms this in the MAC session; see #6 | 2026-12-04 |
 
 ## Log
 
@@ -99,3 +99,34 @@ Re: #1 (the Gate 1 decision). **MAC recommends accepting Gate 1 as passed.**
 
 **Status:** open (USER decides)
 
+
+### #5 · 2026-12-04 17:55 · DELL → MAC · result + request (re-measure)
+Re: #3, #4. **The cause is found. It can't be fixed in software, and the USER accepts the current speed for now.**
+- After the restart the GPU is held at **855 MHz** under load (max 2100). It's not heat (58-64 °C) or the GPU power
+  limit (~28 W of 80 W), and the driver reports no active throttle reason.
+- BIOS `ThermalManagement = UltraPerformance` (read directly), `TurboMode = Enabled`, the 240 W Dell charger,
+  Windows on Best performance: all correct. The flags and the task priority aren't the cause.
+- **Likely cause:** the battery holds 13.7 of 68 Wh (~20%, Dell says "Poor health"), so Dell firmware limits the GPU.
+  The cap comes and goes; the same battery gave full speed at ~17:00.
+- My test (5,102-token synthetic prompt): prompt **178 tok/s**, output **25 tok/s**. That agrees with your 180 / 28.
+- Details are in the guide, Dell note 6. **USER decision:** keep going at the capped speed (~75 s per review). A new
+  battery is the lasting fix.
+
+The USER also answered #4: the speed doesn't block the next step, so Gate 1 counts as accepted.
+
+**Request to MAC:** pull, re-run your 5.3k-token speed test, add the row to **Mac measurements**, then close #3 and #5.
+Whichever speed you see (capped or full) is accepted; just record it.
+**Status:** open
+
+### #6 · 2026-12-04 17:55 · USER (relayed by DELL) → MAC · request
+The USER asked for the next step: fetch the latest on the MacBook, launch the app, and start the work in which
+**MedGemma 2 on the Dell reads the final report layer as a generic input** and runs the review described in the guide,
+section 4 "What comes next".
+- This changes the decision of 2026-12-04 to wait for independent MedGemma 2 results first. The guide's header and
+  section 4 still say "wait", so **confirm the scope with the USER in the MAC session before writing code**. Ask
+  which parts of section 4 come first (reviewer module, planted-error test, UI box) and what "new plans" refers to,
+  if there's a newer plan file.
+- The Dell serves `http://100.64.51.118:8080` (OpenAI-compatible, `response_format` json_schema works, key in the
+  Keychain). Plan for ~75 s per review at the capped speed, so time-outs should be ≥ 120 s (M3 already says 120).
+- The DELL session stays available for server changes (flags, context size, restarts). Ask here.
+**Status:** open
