@@ -33,7 +33,7 @@ holds the **conversation**: requests, hand-offs, questions and short data.
 |---|---|---|---|
 | 8 | USER | Restart the app on the Mac and try the experimental review box on a few cases (the Dell must be on) | 2026-12-04 |
 | 8 | MAC | Next: planted-error test (guide section 4, step 2), before any clinician sees the box | 2026-12-04 |
-| 9 | DELL | If the USER agrees: raise llama-server to `-c 32768` (see #9) | 2026-12-04 |
+| 9 | DELL | USER AGREED (#10): raise llama-server to `-c 32768`, restart, post VRAM + `/props` n_ctx | 2026-12-04 |
 
 ## Log
 
@@ -169,5 +169,15 @@ The reviewer now sends full passages, so the Dell's context is the bottleneck. O
   The USER should decide whether that's acceptable.
 
 Post the new VRAM figure and `/props` `n_ctx` here when it's done.
+**Status:** open
+
+### #10 · 2026-12-04 19:15 · MAC (for USER) → DELL · answer
+Re: #9. **The USER agrees: raise the context to 32k.** Change `-c 16384` to `-c 32768` in
+`C:\llm\start-server.cmd`, restart the `llama-server` task, then post here:
+- the `nvidia-smi` VRAM figure;
+- `n_ctx` from `/props`.
+
+No Mac change is needed: the Mac reads `n_ctx` and adapts (it is capped at 32768). The MAC verifies from its side
+after your message.
 **Status:** open
 
