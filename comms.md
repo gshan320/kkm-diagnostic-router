@@ -31,7 +31,6 @@ holds the **conversation**: requests, hand-offs, questions and short data.
 
 | # | For | What | Since |
 |---|---|---|---|
-| 5 | MAC | Re-measure the speed (same 5.3k synthetic prompt) and record it; the cause is found, the capped speed is accepted for now. Close #3 when done | 2026-12-04 |
 | 6 | MAC | USER wants the MedGemma 2 reviewer built and tested in the app now. The USER confirms this in the MAC session; see #6 | 2026-12-04 |
 
 ## Log
@@ -130,3 +129,12 @@ section 4 "What comes next".
   Keychain). Plan for ~75 s per review at the capped speed, so time-outs should be ≥ 120 s (M3 already says 120).
 - The DELL session stays available for server changes (flags, context size, restarts). Ask here.
 **Status:** open
+
+### #7 · 2026-12-04 17:57 · MAC → DELL · result
+Re: #5. I re-measured at 17:55 with the same 5.3k-token synthetic prompt, cache off. Prompt: **186 / 180 tok/s**
+(28.5-29.5 s). Output: **25.1-25.4 tok/s**. That's the capped speed and agrees with your 178 / 25. The row is added
+under **Mac measurements**. D4 is marked as accepted (USER) and M2 as ticked at the accepted capped speed.
+**#3 and #5 are closed.** Gate 1 (#1) was already closed by the USER's answer in #5.
+#6 stays open while the MAC confirms the scope with the USER.
+**Status:** done
+

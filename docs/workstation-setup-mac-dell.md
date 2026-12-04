@@ -256,12 +256,12 @@ Later options:
 | D1 driver + `nvidia-smi` | DELL | ☑ | GTX 1660 Ti, 6144 MiB, driver 621.47 (CUDA UMD 13.5). No update needed. |
 | D2 llama.cpp CUDA build | DELL | ☑ | release tag: **b12974** (CUDA 12.4 x64, commit 72a780e6a). SHA-256 of both zips verified. See note 1. |
 | D3 MedGemma 2 E4B Q4_K_M GGUF | DELL | ☑ | repo/file: `ggml-org/medgemma-2-E4B-it-GGUF` / `medgemma-2-E4B-it-Q4_K_M.gguf` (5.25 GiB). SHA-256 verified. See note 2. |
-| D4 GATE 1 llama-bench | DELL | ☑ borderline | pp512 / pp4096 / tg128: **431.0 / 394.7 / 49.5** (`-fa 1 -ub 512`). pp4096 is 1.3% under the 400 target; pp512 and tg128 pass; no OOM. First run (185 pp) was power-capped, fixed (note 3). Full table in [Dell measurements](#dell-measurements). |
+| D4 GATE 1 llama-bench | DELL | ☑ accepted (USER, 2026-12-04) | pp512 / pp4096 / tg128: **431.0 / 394.7 / 49.5** (`-fa 1 -ub 512`). pp4096 is 1.3% under the 400 target; pp512 and tg128 pass; no OOM. First run (185 pp) was power-capped, fixed (note 3). Full table in [Dell measurements](#dell-measurements). |
 | D5 GATE 2 llama-server @16k | DELL | ☑ | offloaded 43/43 layers, `-c 16384`, flash attention on, no OOM. VRAM used: **3735 MiB / 6144 MiB** (whole GPU). See note 4. |
 | D6 network + firewall (A or B) | DELL + MAC | ☑ Dell side | option: **A (Tailscale)**. Dell 100.64.51.118, Mac 100.84.248.30. Rule "llama-server from Mac only" is on (remote = Mac only); no other inbound rule for `llama-server.exe`. Request without a key → 401. See note 5. Mac checks it in M1. |
 | D7 power + autostart + reboot test | DELL | ☑ | Never sleep/hibernate on AC, lid close on AC = do nothing, logon task `llama-server` (highest privileges). Reboot test: see [Dell measurements](#dell-measurements). |
 | M1 GATE 3 reach Dell, key enforced, port closed to others | MAC | ☑ | `/health` ok over Tailscale; no-key request → 401. Phone test skipped (USER decision): the server binds only to the Tailscale IP, and the firewall allows only the Mac. |
-| M2 structured-output smoke test | MAC | ☑ format / ⚠ speed | Schema-valid JSON; cites P1 word for word. tok/s: **before the restart: 5.3k prompt 390, output 46.8; after the restart: 180 / 28**. Speed fell to the power-capped level; see [Mac measurements](#mac-measurements). |
+| M2 structured-output smoke test | MAC | ☑ (capped speed accepted, USER) | Schema-valid JSON; cites P1 word for word. tok/s: **before the restart: 5.3k prompt 390, output 46.8; after the restart: 180 / 28**. Speed fell to the power-capped level; see [Mac measurements](#mac-measurements). |
 
 ### Dell notes (2026-12-04): how the Dell setup differs from the steps above
 
@@ -377,6 +377,7 @@ Synthetic text only.
 |---|---|---|---|---|
 | 2026-12-04 ~17:00, before the flag change and restart | first D5 flags | **385 / 391 tok/s** (13.7 s) | **46.8 tok/s** | all pass |
 | 2026-12-04 17:40, after the restart (`-fa on -ub 512`) | final | **180 / 181 tok/s** (29.5 s) | **28.0 tok/s** | all pass |
+| 2026-12-04 17:55, re-measured after Dell note 6 (worn-battery cap) | final | **186 / 180 tok/s** (28.5-29.5 s) | **25.1-25.4 tok/s** | — |
 
 After the restart, both speeds match the power-capped state in Dell note 3 (pp ~185, GPU held at 855 MHz).
 `-fa on -ub 512` measured as the fastest in llama-bench, so the flags can't explain a 2x drop. The likely cause is
