@@ -303,3 +303,26 @@ CARD_PASSAGES = int(os.getenv("CARD_PASSAGES", "3"))
 # hour runs to ~8 steps and the model writes ~4; with 3, the post-bolus
 # reassessment and "early fresh blood if HCT low" competed for the last slot.
 QUOTED_GAP_MAX = int(os.getenv("QUOTED_GAP_MAX", "4"))
+
+# ------------------------------------------------- second-model review (Dell)
+# EXPERIMENTAL (2026-12-04). After a Mode A report is returned, MedGemma 2 E4B on
+# the Dell (llama-server, OpenAI-compatible, over Tailscale) reads the intake, the
+# report and the passages it was built from, and lists disagreements. Code checks
+# every finding (verbatim quote, numbers) before it is shown; the report itself
+# is never changed. Off by default. See app/reviewer.py and
+# docs/workstation-setup-mac-dell.md section 4.
+REVIEWER_ENABLED = os.getenv("REVIEWER_ENABLED", "0") in ("1", "true", "True")
+REVIEWER_URL = os.getenv("REVIEWER_URL", "").rstrip("/")
+# Empty -> read from the macOS Keychain (service below), so the key need not sit
+# in a plain-text file. Set it here only on a machine without a Keychain.
+REVIEWER_API_KEY = os.getenv("REVIEWER_API_KEY", "")
+REVIEWER_KEYCHAIN_SERVICE = os.getenv("REVIEWER_KEYCHAIN_SERVICE", "kkm-reviewer-key")
+# The Dell's GPU is capped by its worn battery: ~180 tok/s in, ~25 tok/s out, so
+# a ~9k-token review takes ~75 s. 240 s leaves room for one queued review.
+REVIEWER_TIMEOUT_S = float(os.getenv("REVIEWER_TIMEOUT_S", "240"))
+# 8 findings used ~1,040 tokens on a real report; the schema allows ~2.5k at most.
+REVIEWER_MAX_TOKENS = int(os.getenv("REVIEWER_MAX_TOKENS", "2500"))
+# Fallback only: the reviewer reads the Dell's real context (llama-server -c)
+# from /props and trims its input to fit; REVIEWER_CONTEXT_MAX caps it.
+REVIEWER_CONTEXT_TOKENS = int(os.getenv("REVIEWER_CONTEXT_TOKENS", "16384"))
+REVIEWER_CONTEXT_MAX = int(os.getenv("REVIEWER_CONTEXT_MAX", "32768"))

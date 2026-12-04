@@ -1068,6 +1068,9 @@ class RetrievedSource(BaseModel):
         ),
     )
     excerpt: str
+    # The whole cleaned passage, for the second-model reviewer (reviewer.py) only.
+    # Excluded from every dump: never in the API response or the audit row.
+    full_text: str = Field(default="", exclude=True)
     url: str | None = Field(
         default=None,
         description="For web-only guidelines (the NAG 2024): the live page this passage came from.",
@@ -1141,6 +1144,67 @@ class AttentionReport(BaseModel):
     second_pass: str = ""
 
 
+class ReviewTicket(BaseModel):
+    """Attached to a Mode A response when the second-model review is on: the
+    review runs AFTER the report is returned; poll GET /api/v1/review/{key}."""
+    key: str
+    status: Literal["pending", "running", "done", "unavailable", "error"] = "pending"
+
+
+class ReviewFinding(BaseModel):
+    """One point raised by the second model. `verified` is set by CODE, never by
+    the model: its evidence quote was found word for word in the cited passage
+    (or the intake / report), and every quantity it states is in that quote."""
+    category: str
+    severity: Literal["critical", "major"] = "major"
+    finding: str
+    item: str = ""
+    report_text: str = ""
+    evidence_id: str = ""
+    evidence_quote: str = ""
+    verified: bool = False
+    reason: str = ""
+    origin: Literal["model", "dose_check"] = "model"
+
+
+class DrugCheck(BaseModel):
+    """The reviewer's per-drug dose comparison (harness step 1). Kept for audit
+    and analysis; a 'differs' with a verified quote becomes a dose_error finding."""
+    drug: str
+    report_dose: str = ""
+    passage_id: str = ""
+    passage_dose: str = ""
+    verdict: str = ""
+    quote_found: bool = False
+
+
+class ReviewResult(BaseModel):
+    key: str
+    status: Literal["pending", "running", "done", "unavailable", "error"]
+    model: str = ""
+    elapsed_s: float | None = None
+    verified: List[ReviewFinding] = Field(default_factory=list)
+    unverified: List[ReviewFinding] = Field(default_factory=list)
+    # "Missing" points the report already covers: dropped by code, kept for audit.
+    dropped: List[ReviewFinding] = Field(default_factory=list)
+    drug_checks: List[DrugCheck] = Field(default_factory=list)
+    passages_sent: int = 0
+    passages_full: int = 0
+    passages_total: int = 0
+    context_tokens: int = 0
+    harness: str = ""
+    note: str = ""
+    error: str = ""
+    label: str = "Second-model review (MedGemma 2) — unverified"
+    caveat: str = (
+        "Experimental. A smaller medical model checked this report for red-flag errors only (dose, "
+        "contraindication, under-triage, missed danger sign or time-critical action, wrong fact, "
+        "contradiction), using only the intake and the KKM passages the report was built from. It cannot "
+        "change the report. A checked finding quotes its source word for word: that shows the quote is "
+        "real, not that the finding is right. No findings does not mean the report is correct."
+    )
+
+
 class TriageResponse(BaseModel):
     diagnostic: DiagnosticSchema
     triage_colour: Literal["RED", "YELLOW", "GREEN"]
@@ -1164,6 +1228,7 @@ class TriageResponse(BaseModel):
     )
     provenance: ReportProvenance = Field(default_factory=ReportProvenance)
     attention: AttentionReport | None = None
+    review: ReviewTicket | None = None
     disclaimer: str = (
         "Decision-support prototype over KKM CPG/MTS/FUKKM documents. "
         "Not a medical device. Every recommendation must be verified against the "

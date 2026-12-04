@@ -5529,6 +5529,7 @@ class RagEngine:
                     # Scrubbed: 5% of indexed chunks carry Wingdings glyphs
                     # from the source PDFs that print as tofu boxes.
                     excerpt=_clean_quote(chunk.text)[:600],
+                    full_text=_clean_quote(chunk.text),
                     url=meta.get("url"),
                 )
             )

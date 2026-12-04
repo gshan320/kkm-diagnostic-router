@@ -8,6 +8,7 @@
   GET  /api/v1/reports/{id}        one audited report, input and output
   GET  /api/v1/audit/verify        walk the audit hash chain
   POST /api/v1/triage/preview      the deterministic triage in ~1 s, no model
+  GET  /api/v1/review/{key}        EXPERIMENTAL second-model review (MedGemma 2 on the Dell)
   POST /api/v1/reports/{id}/flag   a clinician's one-click objection
   GET  /api/v1/sources/pdf/{file}  a corpus PDF, so a citation can open its page
 
@@ -28,7 +29,7 @@ from fastapi import Header, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import audit, config, gpu_queue, progress
+from . import audit, config, gpu_queue, progress, reviewer
 from .rag_engine import RagError, get_engine, triage_preview
 from .schemas import (
     CorpusStats,
@@ -37,6 +38,7 @@ from .schemas import (
     InquiryResponse,
     ProgressResponse,
     ReportFlag,
+    ReviewResult,
     ReportProvenance,
     TriagePreview,
     TriageRequest,
@@ -202,6 +204,10 @@ def triage(
         _stamp(result, engine, "A", x_client, x_job_id, body, started,
                mts_level=int(d.mts_triage_level),
                primary_diagnosis=str(d.primary_diagnosis.condition or ""))
+        if reviewer.enabled():
+            # Queued AFTER the report is final and audited; it never delays or
+            # changes what is returned here. The UI polls /api/v1/review/{key}.
+            result.review = reviewer.submit(result, job_id=x_job_id)
         progress.finish(x_job_id)
         return result
     except gpu_queue.QueueFull as exc:
@@ -216,6 +222,17 @@ def triage(
         _record_failure(engine, "A", x_client, x_job_id, body, started, exc)
         progress.fail(x_job_id, str(exc))
         raise
+
+
+@app.get("/api/v1/review/{key}", response_model=ReviewResult)
+def get_review(key: str) -> ReviewResult:
+    """EXPERIMENTAL second-model review of a Mode A report (see reviewer.py).
+    The key comes from the report's `review.key`. 404 once it has aged out of
+    memory; the result is also in the audit store as a mode "R" row."""
+    found = reviewer.get(key)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No review with that key (expired or never queued).")
+    return found
 
 
 @app.post("/api/v1/triage/preview", response_model=TriagePreview)

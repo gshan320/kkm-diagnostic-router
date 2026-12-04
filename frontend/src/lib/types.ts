@@ -425,6 +425,62 @@ export interface TriageResponse {
   provenance?: ReportProvenance;
   /** A4.1: stage times, tokens, and which passages the answer cited. */
   attention?: AttentionReport;
+  /** EXPERIMENTAL: present when the second-model review is on. The review runs
+   *  after this report is returned; poll fetchReview(review.key). */
+  review?: ReviewTicket | null;
+}
+
+export type ReviewStatus = "pending" | "running" | "done" | "unavailable" | "error";
+
+export interface ReviewTicket {
+  key: string;
+  status: ReviewStatus;
+}
+
+/** One point raised by MedGemma 2 (or, origin "dose_check", by code from its
+ *  per-drug dose comparison). `verified` is set by backend CODE: its quote was
+ *  found word for word in the cited passage / intake, and every quantity it
+ *  states is in that quote. It says nothing about whether the point is right. */
+export interface ReviewFinding {
+  category: string;
+  severity: "critical" | "major";
+  finding: string;
+  item: string;
+  report_text: string;
+  evidence_id: string;
+  evidence_quote: string;
+  verified: boolean;
+  reason: string;
+  origin: "model" | "dose_check";
+}
+
+export interface DrugCheck {
+  drug: string;
+  report_dose: string;
+  passage_id: string;
+  passage_dose: string;
+  verdict: string;
+  quote_found: boolean;
+}
+
+export interface ReviewResult {
+  key: string;
+  status: ReviewStatus;
+  model: string;
+  elapsed_s: number | null;
+  verified: ReviewFinding[];
+  unverified: ReviewFinding[];
+  dropped: ReviewFinding[];
+  drug_checks: DrugCheck[];
+  passages_sent: number;
+  passages_full: number;
+  passages_total: number;
+  context_tokens: number;
+  harness: string;
+  note: string;
+  error: string;
+  label: string;
+  caveat: string;
 }
 
 export interface AttentionReport {

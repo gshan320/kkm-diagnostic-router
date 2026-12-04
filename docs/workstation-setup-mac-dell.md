@@ -1,8 +1,9 @@
 # Two-workstation setup: MacBook (app) + Dell G3 (MedGemma 2 reviewer node)
 
-Status: **preparation only.** Hardware and network setup can be done now. The reviewer code on the Mac is not built
-yet. It waits until independent MedGemma 2 regression tests and comparisons are published (user decision,
-2026-12-04).
+Status: **the Dell node is live (D1-D7, M1-M2 done), and the reviewer is built as an EXPERIMENT (2026-12-04).** The
+USER chose to build it before independent MedGemma 2 results came out (comms #6). It is off unless
+`REVIEWER_ENABLED=1`, and labelled experimental in the report. The planted-error test (section 4, step 2) comes
+before any clinician sees the box.
 
 > **For a Claude Code session reading this on either laptop:** this file is the shared state between the two
 > sessions, because they do not share memory. Read it all before acting.
@@ -224,9 +225,81 @@ REVIEWER_TIMEOUT_S=120
 
 ---
 
-## 4. What comes next (NOT now)
+## 4. The reviewer: what was built, what comes next
 
-After independent MedGemma 2 results are published and the user gives the go-ahead:
+
+### Built 2026-12-04 (MAC), the USER's chosen scope: module + experimental box
+- **Backend `app/reviewer.py`.**
+  - After a Mode A report is returned and audited, it is queued (one at a time, FIFO) for MedGemma 2 on the Dell.
+  - The Dell gets the intake, the report as shown (empty fields removed) and the passages, cited ones first,
+    trimmed to fit 16k context.
+  - Output is forced to a JSON schema with up to 8 findings: category, evidence id + verbatim quote, the disputed
+    report text, finding, severity.
+- **Code checks every finding.**
+  - The quote must be found word for word in the cited passage, the intake, or (only for internal contradictions)
+    the report. A right quote with a wrong id gets its id corrected.
+  - The disputed text must be in the report.
+  - Every quantity in the finding must be in its quote or the disputed text.
+  - Failures are kept but marked unverified, with the reason.
+- **Never blocks the report.** An unreachable or slow Dell becomes a status ("unavailable"), not an error. Each
+  review is appended to the audit store as a mode "R" row that names its report.
+- **API:**
+  - `TriageResponse.review` = `{key, status}`.
+  - `GET /api/v1/review/{key}` returns the result.
+  - Config: `REVIEWER_ENABLED`, `REVIEWER_URL`, `REVIEWER_TIMEOUT_S=240`, `REVIEWER_MAX_TOKENS=2500`,
+    `REVIEWER_CONTEXT_TOKENS=16384`. The key comes from the Keychain (`kkm-reviewer-key`) unless
+    `REVIEWER_API_KEY` is set.
+- **Frontend.**
+  - `ReviewBox.tsx` polls the review and shows a violet "Second-model review (MedGemma 2) — unverified ·
+    EXPERIMENTAL" box after "Evidence gaps".
+  - Checked findings are listed. Unchecked ones sit in a collapsed, greyed "model opinion, not checked" section.
+  - The downloaded/printed report includes the same block if the review had finished at download time.
+- **Finding: MedGemma 2 reasons on its own.** On a long review prompt it opens a reasoning channel
+  (`<|channel>thought`) even with `enable_thinking=false`. llama-server's per-request `reasoning_budget` doesn't
+  stop it. On a real dengue report it spent all 1,500 tokens reasoning and gave no answer. Fix: the request bans
+  the channel-opening token through `logit_bias`; the token id is read from the server's `/tokenize`, not
+  hard-coded. Result: schema-valid answer, 8 findings (6 checked, 2 unchecked), ~45 s with the prompt cached.
+  No server change was needed.
+- **Tests:** `backend/tests/test_reviewer.py` (20 checks, no model, no Dell). All 18 backend test modules pass;
+  `tsc --noEmit` is clean.
+
+### Revision 2 (2026-12-04, after the USER reviewed an ACS report)
+The first version raised 8 points on an ACS report. 7 were noise: things the report already contained, or
+hospital-level policy. It missed the real error: enoxaparin 40 mg once daily, a prophylaxis dose, given where ACS
+treatment needs 1 mg/kg twice daily. Changes:
+- **Harness:** the reviewer's instructions are now `backend/app/reviewer_harness.md`, editable and versioned. The
+  file's hash is recorded in every audit row and shown in the box.
+  - Role: a patient-safety checker for **red-flag errors only**, never an editor.
+  - Categories: dose_error, contraindicated, under_triage, missed_danger_sign, missed_critical_action, wrong_fact,
+    internal_contradiction. Severities: critical and major only.
+  - It has an explicit do-not-report list (already in the report, non-urgent good practice, hospital/system items,
+    background facts, style).
+  - The report's own safety notes are to be checked too.
+- **Per-drug dose comparison first:** the schema makes the model fill `drug_checks` (report dose vs passage dose,
+  verdict) before any finding. A `differs` with a verified passage quote that the model didn't report becomes a
+  dose_error finding, made by code (`origin: dose_check`).
+- **Full passages:** sources now carry their whole cleaned chunk (`RetrievedSource.full_text`). It's excluded from
+  the API response and the audit row. The reviewer gets full text first for drug passages, then cited ones, then
+  the rest, falling back to the 600-character excerpt, and leaves a passage out only if even that doesn't fit.
+- **Already-covered points are dropped by code:** a missed_danger_sign or missed_critical_action names its item in
+  1-5 words. If every content word of that item appears in the report (5-letter stems, generic verbs ignored), or
+  the report already quotes the same passage, the point is dropped. It stays in the audit row's `dropped` list,
+  with a count in the box.
+- **Smaller input:**
+  - The report is sent as compact JSON without its citation list: 7,849 → ~5,400 tokens on the ACS report, measured
+    with the Dell's tokenizer.
+  - The context size is read from the Dell's `/props` (`n_ctx`), so raising `-c` on the Dell takes effect on the Mac
+    automatically (capped by `REVIEWER_CONTEXT_MAX=32768`).
+  - Quoted report text is checked against the report's plain text, not escaped JSON.
+- **Live check on the same ACS report (one case: not an evaluation, and nothing was tuned on it):**
+  - Noise: 8 points → 0.
+  - It flagged enoxaparin as a **critical dose_error**, but its reasoning borrowed the "aged 75 and over" rule from
+    the report's own faulty safety note, and its quote wasn't verbatim. Code correctly left it unchecked (greyed).
+  - Its morphine point was dropped, because the report already mentions IV morphine.
+  - 11 of 32 passages fit at 16k context. More would fit if the Dell ran `-c 32768`: comms #9.
+
+### Still to do
+Step 1 below is done (above). Step 3 is done as an experimental, flag-gated box. **Step 2 is next**, before any clinician sees the box:
 1. Build the Mac reviewer module.
    - It sends the intake, the KKM passages and the report JSON to the Dell, using `response_format` json_schema and
      greedy decoding.

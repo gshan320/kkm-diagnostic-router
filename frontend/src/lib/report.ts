@@ -11,6 +11,8 @@ import type {
   DrugRecommendation,
   Contraindication,
   RetrievedSource,
+  ReviewFinding,
+  ReviewResult,
   TriageColour,
   TriageRequest,
   TriageResponse,
@@ -18,6 +20,7 @@ import type {
 } from "./types";
 import { sourcePdfUrl } from "./api";
 import { labelFor } from "./modifiers";
+import { evidenceLabel, REVIEW_CATEGORY_LABEL } from "./review";
 
 /** Older API builds did not echo the intake back; the report degrades to a
  *  stated gap rather than printing a patient block that is silently empty. */
@@ -839,6 +842,11 @@ tr.flag th { border-left: 3px solid #c81e1e; }
   font-size: 8.5pt; font-weight: 600;
 }
 .note { margin: 4px 0 0; font-size: 8.5pt; color: #64748b; }
+.review { margin-top: 18px; padding: 8px 12px; border: 2px solid #7c3aed;
+  border-radius: 6px; background: #f5f3ff; }
+.review h2 { color: #4c1d95; }
+.review ul { margin: 6px 0 0; padding-left: 18px; font-size: 9.5pt; }
+.review li { margin-bottom: 5px; }
 .appendix { margin-top: 14px; font-size: 8.5pt; color: #475569; }
 .appendix summary { cursor: pointer; font-weight: 600; color: #334155; }
 .appendix[open] summary { margin-bottom: 6px; }
@@ -1038,6 +1046,44 @@ function buildCell(result: TriageResponse): string {
 /** Section numbers follow the order the sections are printed in, so a
  *  reorder never leaves "4 · " above "3 · ". Each block's own number is
  *  dropped and the sequence re-applied; unnumbered blocks get none. */
+/** EXPERIMENTAL second-model review: printed only when it had finished at the
+ *  moment of download, as a separate highlighted block AFTER the KKM content.
+ *  Unchecked points go in a collapsed appendix, as on screen. */
+function reviewFinding(f: ReviewFinding): string {
+  return `<li><b>${esc(f.severity.toUpperCase())}</b> · ${esc(
+    REVIEW_CATEGORY_LABEL[f.category] ?? f.category,
+  )}${f.origin === "dose_check" ? " (from the reviewer's dose comparison)" : ""}: ${esc(f.finding)}${
+    f.report_text ? `<br><span class="note">Report says: “${esc(f.report_text)}”</span>` : ""
+  }${
+    f.evidence_quote
+      ? `<br><span class="note">${esc(evidenceLabel(f.evidence_id))}: “${esc(f.evidence_quote)}”</span>`
+      : ""
+  }${!f.verified && f.reason ? `<br><span class="note"><i>Not checked: ${esc(f.reason)}.</i></span>` : ""}</li>`;
+}
+
+function reviewBlock(review: ReviewResult | null | undefined): string {
+  if (!review || review.status !== "done") return "";
+  const checked = review.verified.length
+    ? `<ul>${review.verified.map(reviewFinding).join("")}</ul>`
+    : `<p class="none">No checked findings. This does not mean the report is correct.</p>`;
+  const unchecked = review.unverified.length
+    ? `<details class="appendix"><summary>${review.unverified.length} point(s) without a verifiable source (model opinion, not checked)</summary><ul>${review.unverified
+        .map(reviewFinding)
+        .join("")}</ul></details>`
+    : "";
+  return `<section class="sec review">
+  <h2>${esc(review.label)} · EXPERIMENTAL</h2>
+  <p class="note">${esc(review.caveat)}</p>
+  ${checked}
+  ${unchecked}
+  <p class="note">${esc(review.model)} · ${esc(review.passages_sent)}/${esc(
+    review.passages_total,
+  )} passages read${review.note ? ` · ${esc(review.note)}` : ""}${
+    review.harness ? ` · harness ${esc(review.harness)}` : ""
+  }</p>
+</section>`;
+}
+
 function numbered(blocks: string[]): string {
   let n = 0;
   return blocks
@@ -1049,6 +1095,7 @@ function numbered(blocks: string[]): string {
 export function buildReportHtml(
   result: TriageResponse,
   generatedAt: Date = new Date(),
+  review?: ReviewResult | null,
 ): string {
   const d = result.diagnostic;
   const request = intakeOf(result);
@@ -1116,6 +1163,7 @@ export function buildReportHtml(
     citationsBlock(result),
     referencesBlock(result),
   ])}
+  ${reviewBlock(review)}
   ${contraindicationsBlock(result)}
   ${selectionBlock(result)}
   <p class="banner">Decision-support output for registered clinicians. Not a
@@ -1152,9 +1200,12 @@ export function reportFilename(
 }
 
 /** Saves the report as a single .html file next to the browser's downloads. */
-export function downloadTriageReport(result: TriageResponse): void {
+export function downloadTriageReport(
+  result: TriageResponse,
+  review?: ReviewResult | null,
+): void {
   const now = new Date();
-  const blob = new Blob([buildReportHtml(result, now)], {
+  const blob = new Blob([buildReportHtml(result, now, review)], {
     type: "text/html;charset=utf-8",
   });
   const url = URL.createObjectURL(blob);
@@ -1170,8 +1221,11 @@ export function downloadTriageReport(result: TriageResponse): void {
 
 /** Opens the browser print dialog on the same report, via an offscreen iframe
  *  so no popup blocker is involved. "Save as PDF" there gives an archival PDF. */
-export function printTriageReport(result: TriageResponse): void {
-  const html = buildReportHtml(result, new Date());
+export function printTriageReport(
+  result: TriageResponse,
+  review?: ReviewResult | null,
+): void {
+  const html = buildReportHtml(result, new Date(), review);
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   frame.style.cssText =

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { flagReport } from "@/lib/api";
 import { downloadTriageReport, printTriageReport } from "@/lib/report";
+import ReviewBox, { useReview } from "@/components/ReviewBox";
 import type { Contraindication, FlagReason, TriageColour, TriageResponse } from "@/lib/types";
 import SourceList from "./SourceList";
 
@@ -67,6 +68,7 @@ const EMPTY = (
 );
 
 export default function DiagnosticCard({ result }: { result: TriageResponse }) {
+  const review = useReview(result.review);
   const d = result.diagnostic;
 
   return (
@@ -131,7 +133,7 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => downloadTriageReport(result)}
+                onClick={() => downloadTriageReport(result, review)}
                 title="Save a self-contained, printable HTML report of these findings"
                 className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600"
               >
@@ -139,7 +141,7 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
               </button>
               <button
                 type="button"
-                onClick={() => printTriageReport(result)}
+                onClick={() => printTriageReport(result, review)}
                 title="Open the print dialog — choose a printer, or Save as PDF"
                 className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
@@ -683,6 +685,10 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
             </p>
           </Section>
         )}
+
+        {/* EXPERIMENTAL second-model review: a separate box, after the KKM
+            content, never mixed into it. Absent unless REVIEWER_ENABLED=1. */}
+        <ReviewBox ticket={result.review} review={review} />
 
         <div className="border-t border-slate-100 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/50">
           <p className="text-[11px] leading-relaxed text-slate-500">

@@ -5,6 +5,7 @@ import type {
   ProgressResponse,
   InquiryRequest,
   InquiryResponse,
+  ReviewResult,
   TriageRequest,
   TriageResponse,
 } from "./types";
@@ -75,6 +76,20 @@ export async function fetchProgress(jobId: string): Promise<ProgressResponse | n
     });
     if (!r.ok) return null;
     return (await r.json()) as ProgressResponse;
+  } catch {
+    return null;
+  }
+}
+
+/** EXPERIMENTAL second-model review of a report. Null on any failure: a review
+ *  poll must never surface an error over the report itself. */
+export async function fetchReview(key: string): Promise<ReviewResult | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/v1/review/${encodeURIComponent(key)}`, {
+      cache: "no-store",
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as ReviewResult;
   } catch {
     return null;
   }
