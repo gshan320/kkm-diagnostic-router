@@ -183,6 +183,10 @@ schtasks /Create /TN "llama-server" /TR "C:\llm\start-server.cmd" /SC ONLOGON /R
 ## 3. MAC setup
 
 ### M1. Reach the Dell. This is GATE 3.
+**Shortcut:** `backend/tools/check_reviewer_node.sh` runs M1 and M2 in one go. Store the key in the Keychain once
+**(USER)**: `security add-generic-password -a "$USER" -s kkm-reviewer-key -w`. Then run
+`DELL=<dell-ip> backend/tools/check_reviewer_node.sh`. The manual commands below do the same thing.
+
 **[MAC]** Put the key in the environment by hand, then:
 ```bash
 DELL=<dell-ip>
