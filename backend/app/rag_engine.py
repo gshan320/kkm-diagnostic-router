@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from . import (
     attention_audit, cards, complications, disposition_rules,
-    completeness, config, contraindications, distill, dosing, focus, formulary, gpu_queue,
+    completeness, config, contraindications, distill, dosing, fibrinolysis, focus, formulary, gpu_queue,
     indications, llama_backend, mts_complaints, mts_table, negatives, population, progress, red_flags, redirection,
     references, regimens, sections, sentence_vectors, topic, versioning,
 )
@@ -2282,15 +2282,54 @@ def _retrieval_terms(req: TriageRequest) -> str:
 
 
 # ------------------------------------------- contraindication checking
+def _recorded(*parts: str) -> str:
+    """Intake fields without their negated clauses, one per line: "eyes tearing"
+    and an old "back pain" are not one finding."""
+    return " \n".join(focus.strip_negated(p) for p in parts if p)
+
+
 def _dissection(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
     """How the record stands on aortic dissection (contraindications.py)."""
     considered = [str(getattr(d, "condition", "") or "") for d in diagnostic.differential_diagnoses]
     considered += [str(getattr(f, "flag", "") or "") for f in diagnostic.red_flags]
-    # Line by line: "eyes tearing" and an old "back pain" are not one finding.
-    intake = (req.complaint, req.history, req.trauma_mechanism, req.modifiers_text(for_matching=True))
     return contraindications.dissection_evidence(
-        " \n".join(focus.strip_negated(p) for p in intake if p),
+        _recorded(req.complaint, req.history, req.modifiers_text(for_matching=True)),
         str(getattr(diagnostic.primary_diagnosis, "condition", "") or ""), " \n".join(considered))
+
+
+def _bleeding(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
+    """Internal bleeding or a bleeding disorder, as chosen or typed in the
+    intake or diagnosed (contraindications.py), or ""."""
+    text = _recorded(req.complaint, req.history, req.trauma_mechanism,
+                     str(diagnostic.primary_diagnosis.condition or ""))
+    chosen = req.bleeding.value if req.bleeding else ""
+    phrase, words = "", ""
+    if chosen == mts_table.BLEEDING_SUSPECTED_INTERNAL:
+        phrase, words = contraindications.INTERNAL_BLEEDING, "suspected internal bleeding, chosen in the intake"
+    elif words := fibrinolysis.present_now("internal bleed", text):
+        phrase = contraindications.INTERNAL_BLEEDING
+    elif chosen == mts_table.BLEEDING_HAEMATOMA_OR_DISORDER:
+        phrase, words = contraindications.BLEEDING_DISORDER, "chosen in the intake"
+    elif words := fibrinolysis.present_now("bleeding diathesis", text):
+        phrase = contraindications.BLEEDING_DISORDER
+    return f"{phrase} ({re.sub(r'[()]', '', words)})" if phrase else ""
+
+
+def _recorded_findings(req: TriageRequest, diagnostic: DiagnosticSchema, items: list[tuple[str, str]]) -> list:
+    """Findings that rest on the patient's record and the working diagnosis
+    alone: dissection, internal bleeding, and KKM's fibrinolysis lists."""
+    state = f"{_dissection(req, diagnostic)} \n{_bleeding(req, diagnostic)}"
+    found = [f for f in contraindications.check(state, items) if f.rule in contraindications.RECORDED_RULES]
+    hits = fibrinolysis.hits(_recorded(req.complaint, req.history, req.modifiers_text(for_matching=True)),
+                             str(diagnostic.primary_diagnosis.condition or ""), req.vitals.systolic_bp,
+                             req.vitals.diastolic_bp, bool(req.pregnant))
+    return found + fibrinolysis.findings(hits, items)
+
+
+def _ruled_out(req: TriageRequest, diagnostic: DiagnosticSchema, text: str) -> list:
+    """Why the record forbids what `text` orders; empty when it does not. The
+    server asks this before it adds an order of its own."""
+    return [f for f in _recorded_findings(req, diagnostic, [("", text)]) if f.severity == "ABSOLUTE"]
 
 
 def _clinical_context(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
@@ -2334,7 +2373,7 @@ def _clinical_context(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
         bits.append("age under 8")
     if req.pregnant:
         bits.append("pregnant")
-    bits.append(_dissection(req, diagnostic))
+    bits += [_dissection(req, diagnostic), _bleeding(req, diagnostic)]
     return " \n".join(b for b in bits if b)
 
 
@@ -2359,32 +2398,47 @@ def _drop_negated(text: str) -> str:
 # suspected dissection. Ends where the same sentence starts something.
 _STOPPED = re.compile(r"\b(?:hold|stop\w*|discontinu\w*|ceas\w*|omit\w*|defer\w*|delay\w*|revers\w*|suspend\w*)\b"
                       r"(?:(?!\b(?:give|start|administer|commence|begin|load)\b)[^.;,]){0,60}", re.I)
+# "Check the contraindications to fibrinolysis" is not an order for one.
+_ONLY_CHECKED = re.compile(r"\b(?:contraindications?|eligib\w+|suitab\w+)\s+(?:to|for|of)\b[^.;,]{0,40}", re.I)
 _PCI = re.compile(r"\bPCI\b|percutaneous coronary|angiogra|cath(?:eteri[sz]ation|\s?lab)", re.I)
+# "Tenecteplase if PCI cannot be done in time" does not order PCI.
+_PCI_CONDITION = re.compile(r"\b(?:if|when|where|unless|until|before)\b[^.;,]{0,30}\b(?:PCI|cath\w*|angiogra\w*)\b[^.;,]{0,40}|"
+                            r"\bPCI\b[^.;,]{0,20}\b(?:not|cannot|can't|unavailable|delay\w*)\b", re.I)
 
 
-def _dissection_orders(found: list, diagnostic: DiagnosticSchema) -> list:
-    """The dissection rules' findings that are about an ORDER. A test, a drug
-    whose cautions mention fibrinolysis, and "hold heparin" are not.
+def _orders_only(found: list, diagnostic: DiagnosticSchema) -> list:
+    """The record-based findings that are about an ORDER. A test, a drug whose
+    cautions mention fibrinolysis, and "hold heparin" are not.
 
     An action that offers PCI or fibrinolysis keeps its PCI: the line stays,
     says that no fibrinolytic may be given, and the finding becomes a caution
     on it. Removing the line would remove the PCI too."""
+    def named(f, text: str) -> bool:
+        return (fibrinolysis.names(text) if f.rule in fibrinolysis.RULES
+                else contraindications.names_drug(f.rule, text))
+
+    def noted(action, trigger: str) -> None:
+        text, note = str(action.action or ""), "Do NOT give a fibrinolytic: "
+        # A second reason joins the first; the warning is not printed twice.
+        action.action = (f"{text.rstrip(' .')}; {trigger}." if note in text else
+                         f"{text.rstrip(' .')}. {note}{trigger}.")
+
     actions = {f"action {a.sequence}": a for a in diagnostic.immediate_actions}
     out = []
     for f in found:
-        if f.rule not in contraindications.DISSECTION_RULES:
+        if f.rule not in contraindications.RECORDED_RULES | fibrinolysis.RULES:
             out.append(f)
             continue
         action = actions.get(f.where)
         if action is not None:
-            text = str(action.action or "")
-            if not contraindications.names_drug(f.rule, _STOPPED.sub(" ", _drop_negated(text))):
+            text = str(action.action or "").split(" Do NOT give a fibrinolytic: ")[0]
+            if not named(f, _ONLY_CHECKED.sub(" ", _STOPPED.sub(" ", _drop_negated(text)))):
                 continue
-            if f.rule == "fibrinolytic_in_aortic_dissection" and _PCI.search(text):
-                action.action = f"{text.rstrip(' .')}. Do NOT give a fibrinolytic: {f.trigger}."
+            if (f.severity == "ABSOLUTE" and fibrinolysis.names(f.item)
+                    and _PCI.search(_PCI_CONDITION.sub(" ", text))):
+                noted(action, f.trigger)
                 f = replace(f, severity="CAUTION")
-        elif not (f.where.startswith("drug: ")
-                  and contraindications.names_drug(f.rule, f.where.removeprefix("drug: "))):
+        elif not (f.where.startswith("drug: ") and named(f, f.where.removeprefix("drug: "))):
             continue
         out.append(f)
     return out
@@ -2419,11 +2473,25 @@ def _check_contraindications(
                                 "paediatric_dose", "route", "cautions")
                                if not (d.route_doses and f in ("adult_dose", "route"))))))
 
-    found = _dissection_orders(contraindications.check(_clinical_context(req, diagnostic), items), diagnostic)
+    recorded = _recorded_findings(req, diagnostic, items)
+    found = [f for f in contraindications.check(_clinical_context(req, diagnostic), items)
+             if f.rule not in contraindications.RECORDED_RULES]
+    found = _orders_only(found + recorded, diagnostic)
+    # What to weigh about a fibrinolytic that is already removed is noise.
+    gone = {f.where for f in found if f.severity == "ABSOLUTE"}
+    found = [f for f in found if not (f.rule == fibrinolysis.RELATIVE_RULE and f.where in gone)]
+    # The server's own fallback to PCI is left out when the record forbids it
+    # (_gaps). Say so: where PCI is hours away, its absence needs a reason.
+    fallback = next(e.name for e in completeness.ACS.elements if e.dose == "fibrinolytic")
+    if (not any(fibrinolysis.names(f.item) for f in found)
+            and _hand_applies(completeness.ACS.label, fallback, req, str(diagnostic.primary_diagnosis.condition or ""))):
+        found += [replace(f, severity="CAUTION", where="not offered as the fallback if PCI is delayed")
+                  for f in _ruled_out(req, diagnostic, "Fibrinolysis")]
     # What the patient already takes, against the RECORDED state - and a
     # dissection the report itself diagnoses.
-    home = contraindications.review_home(f"{_patient_state(req)} \n{_dissection(req, diagnostic)}",
-                                         _drop_negated(req.current_medications))
+    home = contraindications.review_home(
+        f"{_patient_state(req)} \n{_dissection(req, diagnostic)} \n{_bleeding(req, diagnostic)}",
+        _drop_negated(req.current_medications))
     found += [replace(f, where="current medication - review before the next dose") for f in home]
     if not found:
         return
@@ -2434,7 +2502,8 @@ def _check_contraindications(
     # drug entry printed two identical rows on 2026-10-01.
     merged: dict[tuple[str, str], Contraindication] = {}
     for f in found:
-        key = (f.rule, "" if f.rule in contraindications.ONE_ROW else f.item.strip().lower())
+        key = (f.rule, "" if f.rule in contraindications.ONE_ROW or f.rule == fibrinolysis.RELATIVE_RULE
+               else f.item.strip().lower())
         where = f.where.replace("drug: ", "drug list: ")
         if key in merged:
             if where not in merged[key].where:
@@ -3047,13 +3116,12 @@ def _gaps(req: TriageRequest, diagnostic: DiagnosticSchema, corpus: dict | None 
                                      _plan_orders(diagnostic))
     hand = [g for g in hand if _hand_applies(label, g.element, req,
                                              str(diagnostic.primary_diagnosis.condition or ""))]
-    torn = _dissection(req, diagnostic)
-    if torn.startswith((contraindications.DISSECTION_NAMED, contraindications.DISSECTION_SIGNS)):
-        # Signs alone hold back the fibrinolytic; a named dissection holds back
-        # every element that thins the blood or opens a coronary artery.
-        diagnosed = torn == contraindications.DISSECTION_NAMED
-        hand = [g for g in hand if not ((el := completeness.element(label, g.element)) and el.not_in_dissection
-                                        and (diagnosed or el.dose == "fibrinolytic"))]
+    # Never ask for what the patient's own record rules out: it would be added
+    # to the plan and then removed as if the model had proposed it.
+    diagnosed = _dissection(req, diagnostic) == contraindications.DISSECTION_NAMED
+    hand = [g for g in hand if not ((el := completeness.element(label, g.element))
+                                    and (el.drug and _ruled_out(req, diagnostic, el.drug)
+                                         or el.not_in_dissection and diagnosed))]
     out = [_Gap(g.presentation, g.element, g.why, g.guideline) for g in hand]
     cs = _cards_for(diagnostic, req)
     if not cs:
@@ -3068,7 +3136,8 @@ def _gaps(req: TriageRequest, diagnostic: DiagnosticSchema, corpus: dict | None 
     printed = _plan_quotes(diagnostic)
     open_items = [i for i in cards.gaps(cs, f"{_answer_text(diagnostic)} {done}", state, req.age,
                                         bool(req.pregnant), context=_card_context(corpus))
-                  if not _other_subtype(primary, f"{i.label} {i.quote}") and not _in_plan(i.quote, printed)]
+                  if not _other_subtype(primary, f"{i.label} {i.quote}") and not _in_plan(i.quote, printed)
+                  and not (i.element == "treatment" and _ruled_out(req, diagnostic, i.label))]
     # A hand element with no sentence of its own for THIS patient borrows the
     # card item it names. 2026-11-16: "Weight-based fluid resuscitation" for a
     # 6-year-old found no quote (its search is built around the adult CPG) and
@@ -4630,8 +4699,7 @@ def _apply_route_doses(diagnostic: DiagnosticSchema, req: TriageRequest) -> str:
     if req.age < config.PAEDIATRIC_AGE_YEARS or primary.lower() in _NO_DIAGNOSIS:
         return ""
     routes = _acs_routes(req, primary)
-    if _dissection(req, diagnostic).startswith((contraindications.DISSECTION_NAMED,
-                                                contraindications.DISSECTION_SIGNS)):
+    if _ruled_out(req, diagnostic, "Fibrinolysis"):
         routes = tuple(r for r in routes if r != regimens.LYSIS)
     done: list[str] = []
     for drug in diagnostic.drug_recommendations:

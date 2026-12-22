@@ -615,8 +615,14 @@ beta-blockade in shock or airway disease, antithrombotics in active bleeding,
 thrombolysis when haemorrhage is possible, NSAIDs and aspirin in dengue,
 metformin in renal impairment or shock, teratogens in pregnancy, aspirin and
 codeine in children, sedation masking a head-injury GCS, plus any drug the intake
-records an allergy to. Findings **annotate, never delete** - silently removing a
-recommendation would hide the model failure instead of exposing it.
+records an allergy to. A `CAUTION` annotates. An `ABSOLUTE` finding takes the
+order out of the plan and lists it with the reason, so the model's error stays
+visible but cannot be followed.
+
+`app/fibrinolysis.py` holds KKM's own contraindications to fibrinolysis (ACS p171,
+Ischaemic Stroke p86) as verbatim rows with their time windows. Run
+`python -m app.fibrinolysis` after a corpus update to check every quote against
+its page.
 
 Both `ABSOLUTE` and `CAUTION` findings render **above** the clinical sections in
 the on-screen card and the printed report. An absolute contraindication buried in

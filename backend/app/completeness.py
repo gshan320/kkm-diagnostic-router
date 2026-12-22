@@ -42,9 +42,10 @@ class Element:
     priority: bool = False
     # Dose the server appends from a table: a key of rag_engine._element_dose.
     dose: str = ""
-    # Not asked for when aortic dissection is suspected or diagnosed: this ACS
-    # checklist is also read when a dissection's differentials name a STEMI, and
-    # "Aspirin loading dose" was then added to the plan (2026-12-22).
+    # The drug this element puts in the plan. Not asked for when the patient's own
+    # record rules the drug out: "Aspirin loading dose" was added to an aortic
+    # dissection whose differentials named a STEMI (2026-12-22).
+    drug: str = ""
     not_in_dissection: bool = False
 
 
@@ -74,12 +75,12 @@ PRESENTATIONS: tuple[Presentation, ...] = (
         (
             Element("Aspirin loading dose", (r"\baspirin", r"acetylsalicylic"),
                     "Antiplatelet loading is the first pharmacological step in ACS.",
-                    not_in_dissection=True),
+                    drug="aspirin"),
             Element("Second antiplatelet (P2Y12)",
                     (r"\bclopidogrel", r"\bticagrelor", r"\bprasugrel", r"\bP2Y12\b",
                      r"dual antiplatelet", r"\bDAPT\b"),
                     "Dual antiplatelet therapy, not aspirin alone, is the standard of care.",
-                    not_in_dissection=True),
+                    drug="clopidogrel"),
             Element("Reperfusion decision (PCI or fibrinolysis)",
                     (r"\bPCI\b", r"percutaneous coronary", r"fibrinolysi", r"thrombolysi",
                      r"reperfusion", r"cath ?lab", r"angiograph"),
@@ -113,7 +114,7 @@ PRESENTATIONS: tuple[Presentation, ...] = (
                      r"alteplase", r"pharmaco-?\s*invasive"),
                     "Without a fallback the plan has no reperfusion where PCI is out of reach.",
                     when=(r"\bSTEMI\b", r"(?<!non[- ])\bST[- ]elevation\b"),
-                    ordered=True, priority=True, dose="fibrinolytic", not_in_dissection=True,
+                    ordered=True, priority=True, dose="fibrinolytic", drug="fibrinolytic",
                     evidence=(r"primary PCI cannot be performed within 2 hours",
                               r"time delay to primary PCI is > ?120")),
         ),
@@ -587,6 +588,7 @@ PRESENTATIONS: tuple[Presentation, ...] = (
         ),
     ),
 )
+ACS = PRESENTATIONS[0]
 
 _COMPILED = tuple(
     (p,

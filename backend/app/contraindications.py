@@ -79,7 +79,7 @@ ANTICOAGULANTS = (r"\bwarfarin", r"\bheparin", r"\benoxaparin", r"\bdabigatran",
 ORAL_ANTICOAGULANTS = (r"\bwarfarin", r"\bdabigatran", r"\brivaroxaban", r"\bapixaban", r"\bedoxaban",
                        r"\bDOAC\b", r"\bNOAC\b", r"oral anticoagula")
 THROMBOLYTICS = (r"\balteplase", r"\bstreptokinase", r"\btenecteplase", r"\breteplase",
-                 r"thrombolysi", r"fibrinolysi", r"fibrinolytic")
+                 r"thrombolys\w+", r"fibrinolys\w+", r"fibrinolytic")
 NSAIDS = (r"\bibuprofen", r"\bdiclofenac", r"mefenamic", r"\bnaproxen", r"\bketorolac",
           r"\bindomethacin", r"\bcelecoxib", r"\bNSAID", r"non[- ]steroidal anti[- ]?inflammat")
 ACE_ARB = (r"\benalapril", r"\bcaptopril", r"\blisinopril", r"\bperindopril", r"\bramipril",
@@ -197,8 +197,17 @@ def dissection_evidence(intake: str, primary: str, considered: str) -> str:
     return DISSECTION_LISTED if past or _aortic_mentions(considered) else ""
 
 
+# ---------------------------------------------------------- internal bleeding
+# 2026-12-22: with "suspected internal bleeding" chosen in the intake, aspirin
+# passed. The active-bleeding rule looks for "active bleeding" or "haemorrhage",
+# and the option's wording has neither. rag_engine._bleeding states what was
+# RECORDED in these phrases; a ruptured aneurysm the model merely lists as a
+# differential must not take aspirin from an infarct.
+INTERNAL_BLEEDING = "internal bleeding suspected or recorded"
+BLEEDING_DISORDER = "expanding haematoma or bleeding disorder recorded"
+
 # Class words as well as names: "start anticoagulation".
-_BLOOD_THINNERS = ANTIPLATELETS + ANTICOAGULANTS + (r"\banticoagula", r"\bantiplatelet", r"\bDAPT\b", r"\bP2Y12\b")
+_BLOOD_THINNERS = ANTIPLATELETS + ANTICOAGULANTS + (r"\banticoagula\w*", r"\bantiplatelet", r"\bDAPT\b", r"\bP2Y12\b")
 
 
 RULES: tuple[Rule, ...] = (
@@ -261,6 +270,18 @@ RULES: tuple[Rule, ...] = (
          "ABSOLUTE",
          "Thrombolysis into an intracranial or surgical bleed is catastrophic. Haemorrhagic "
          "stroke must be excluded by imaging before any fibrinolytic is given."),
+    Rule("antithrombotic_in_internal_bleeding", _BLOOD_THINNERS + THROMBOLYTICS,
+         (INTERNAL_BLEEDING + r" \([^)]*\)",),
+         "ABSOLUTE",
+         "These medicines make bleeding worse. Hold them until bleeding is excluded or controlled and a senior "
+         "decides. KKM prints active bleeding as an absolute contraindication for fibrinolysis (ACS p171); for "
+         "blood thinners this is general medical practice.", review_home=True),
+    # The option covers two states, one of them not bleeding: a caution.
+    Rule("antithrombotic_in_bleeding_disorder", _BLOOD_THINNERS + THROMBOLYTICS,
+         (BLEEDING_DISORDER + r" \([^)]*\)",),
+         "CAUTION",
+         "If a haematoma is expanding, hold these. In a bleeding disorder without bleeding, discuss with "
+         "haematology first. This is general medical practice, not a KKM quote.", review_home=True, one_row=True),
     # KKM prints this for fibrinolysis only. For the blood thinners it is general
     # medical practice, and the reason shown to the reader says so.
     Rule("fibrinolytic_in_aortic_dissection", THROMBOLYTICS,
@@ -403,6 +424,9 @@ _COMPILED = tuple(
 
 DISSECTION_RULES = frozenset({"fibrinolytic_in_aortic_dissection", "blood_thinner_in_aortic_dissection",
                               "blood_thinner_with_signs_of_dissection", "dissection_not_excluded"})
+# Rules that read only what was recorded or diagnosed, never the differentials.
+# The server does not ask for a drug that one of these would remove again.
+RECORDED_RULES = DISSECTION_RULES | {"antithrombotic_in_internal_bleeding", "antithrombotic_in_bleeding_disorder"}
 ONE_ROW = frozenset(r.name for r in RULES if r.one_row)
 
 
