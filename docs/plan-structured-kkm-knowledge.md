@@ -3,6 +3,9 @@
 Written 2026-12-05. Status: **approved by the user; not started.** The extraction begins only on the user's command,
 in a new session.
 
+**Extended 2026-12-22:** the [harness](#harness-2026-12-22-reverse-the-roles) this table feeds, and the
+[known gaps](#known-gaps-2026-12-22). Start there in a new session.
+
 ## Why
 
 Fixing one tested case at a time does not scale to all conditions. The 23:39 ACS review showed it: our dose check
@@ -159,3 +162,55 @@ predicate), then replay and test as in Stage 2.
   `segment_for_indication`, `below`) and `rag_engine._check_dosing`, with tests in `tests/test_dose_generic.py`.
 - The planted-error test is `backend/tests/eval/planted_errors.py`; results go to `backend/data/planted/`.
 - The MedGemma 2 reviewer (Dell) is built and experimental; see `docs/workstation-setup-mac-dell.md` and `comms.md`.
+
+## Harness (2026-12-22): reverse the roles
+
+The user reviewed this on 2026-12-22 and agreed with it. Not started.
+
+**The problem.** The model writes the report and code searches its prose for mistakes. Every miss that day was that
+search misreading a sentence: "U/kg" was not read as a unit, so FUKKM alone verified a heparin dose; "minimal or no
+active bleeding" raised the active-bleeding rule against aspirin; a protamine table was taken for a heparin dose.
+Patient combinations are infinite. KKM's facts are not: 1,686 FUKKM entries, and 517 condition cards that already hold
+7,925 quoted items (1,228 treatment items carry a dose, and 306 cards have at least one).
+
+**The design.** The model picks, code writes and checks.
+
+1. **Fact store.** Every dose, "avoid" rule, action and criterion is one record: its conditions, verbatim quote,
+   document and page. This is Stages 1, 3 and 4 above, with three fields added:
+   - `treatment_route` (PCI / fibrinolysis / neither). One drug and one diagnosis do not have one dose.
+   - `duration`. The report said "long-term" for a P2Y12 inhibitor the ACS guideline gives for up to a year, and
+     nothing checked it.
+   - `precedence`. The guideline for the condition outranks FUKKM's general line, and a conflict is shown.
+2. **The model only chooses.** It turns the intake into typed facts ("asthma: no"), proposes diagnoses, and picks
+   record ids from the list it is given. It never writes a dose. Output is constrained to those ids.
+3. **Code writes the clinical content:** the arithmetic from the record, and the quote with its page.
+4. **Blocked by default.** A drug, number or instruction with no record behind it is removed, and the report says
+   "KKM is silent on this". Reports get shorter.
+5. **Other sources** (WHO, for example) only where KKM is silent, in a separate labelled section, never overriding
+   KKM, and only after each source's reuse terms are checked.
+6. **Checked across combinations.** With typed facts and records, rules such as "no dose without a record" and "no
+   medicine the patient's state forbids" can be run over thousands of condition and patient-state combinations
+   without the model.
+
+**What it cannot promise:** the right diagnosis, a correct guideline (ACS p109 prints an enoxaparin top-up of "0.3mg"
+with no per-kg unit), or an extraction free of errors. A clinician still decides.
+
+**First step:** Stage 0, the 40-entry gold set. It spans many drugs, not one condition.
+
+**Open question, ask first:** which doctor or pharmacist checks the 40 labels? Every later check rests on them.
+
+`backend/app/regimens.py` (2026-12-22) is a hand-made sample of such records: 12 rows for ACS anticoagulants, each
+figure checked against its page by `python -m app.regimens`. It is a stopgap for the table to replace.
+
+## Known gaps (2026-12-22)
+
+- [ ] **The 2026-12-22 fixes are untested.** They compile, the front end type-checks and the new guideline lookups were
+      tried on the index. The backend test suite was not run and no report was generated, at the user's request.
+- [ ] **Negated history still triggers rules.** "No history of asthma" raises the asthma caution for beta-blockers:
+      `_clinical_context` passes complaint and history to `contraindications.py` as typed. Stripping negated clauses
+      could hide a real trigger, so it waits for typed facts (design point 2).
+- [ ] **No rule for aortic dissection.** `contraindications.py` does not block antithrombotics or fibrinolytics for it.
+- [ ] **Duration is never checked** (design point 1).
+- [ ] **Posterior and right-sided ECG leads** (V7-V9, V3R/V4R; ACS CPG p25, p61, p85) are not prompted for.
+- [ ] **Doses by route cover ACS only.** The fibrinolysis and noradrenaline additions are ACS only too.
+- [ ] **Low-blood-pressure cautions need a condition card.** A diagnosis without one gets none.
