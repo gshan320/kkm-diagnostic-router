@@ -187,7 +187,7 @@ def build(force: bool = False) -> dict[str, dict[int, str]]:
     out_files: dict[str, dict] = {}
     changed = False
     if PDF_DIR.exists():
-        for path in sorted(PDF_DIR.glob("*.pdf")):
+        for path in config.visible_files(PDF_DIR, "*.pdf"):
             if not _is_compendium_file(path.name):
                 continue
             sig = _signature(path)

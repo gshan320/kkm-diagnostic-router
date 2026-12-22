@@ -1,4 +1,5 @@
-"""Dual-mode retrieval + prompt construction over the KKM corpus using Local MLX.
+"""Dual-mode retrieval + prompt construction over the KKM corpus using a local LLM
+(MLX on a Mac, llama.cpp on Linux: config.LLM_ENGINE).
 
 Mode A (/api/v1/triage)          Retrieves MTS 2022, CPG, and FUKKM context, 
                                  forces the local LLM to output strict JSON.
@@ -15,19 +16,22 @@ import time
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
-import mlx.core as mx
-from mlx_lm import load
-from mlx_lm.generate import stream_generate
-from mlx_lm.models import cache as cache_mod
 from pydantic import ValidationError
 
 from . import (
     attention_audit, cards, complications, disposition_rules,
     completeness, config, contraindications, distill, dosing, focus, formulary, gpu_queue,
-    indications, mts_complaints, mts_table, negatives, population, progress, red_flags, redirection,
+    indications, llama_backend, mts_complaints, mts_table, negatives, population, progress, red_flags, redirection,
     references, sections, topic, versioning,
 )
 from .ingest import get_collection
+
+if config.LLM_ENGINE == "mlx":  # Apple Silicon only; not installed on Linux
+    import mlx.core as mx
+    from mlx_lm import load
+    from mlx_lm.generate import stream_generate
+    from mlx_lm.models import cache as cache_mod
+
 from .schemas import (
     Confidence,
     ExternalReference,
@@ -4760,6 +4764,11 @@ def _generate(engine, prompt: str, max_tokens: int, job_id: str = "", system: st
     `stats`, when given, is filled with what A4.1 records: prompt tokens, how
     many came from the prefix cache, output tokens, and prefill / decode time
     (prefill ends at the first generated token)."""
+    if config.LLM_ENGINE == "llamacpp":
+        try:
+            return llama_backend.generate(prompt, max_tokens, job_id, stats, _repetition)
+        except llama_backend.ServerError as exc:
+            raise RagError(str(exc)) from exc
     kw = _gen_kwargs(engine)
     if job_id:
         kw["prompt_progress_callback"] = lambda done, total: progress.prefill(job_id, done, total)
@@ -4873,7 +4882,8 @@ class RagEngine:
         self._model = None
         self._tokenizer = None
         self._draft_model = None
-        self.model_name = config.LOCAL_MLX_MODEL
+        self.model_name = (config.LOCAL_MLX_MODEL if config.LLM_ENGINE == "mlx"
+                           else "llama.cpp (server not reached yet)")
         # Prompt-prefix KV cache (see _generate) and the tokens it holds.
         self._prompt_cache = None
         self._prompt_cache_tokens: list[int] = []
@@ -4924,8 +4934,16 @@ class RagEngine:
         return self.warm_state
 
     def _ensure_model_loaded(self):
+        if self._model is None and config.LLM_ENGINE == "llamacpp":
+            try:
+                props, self._tokenizer = llama_backend.load()
+            except llama_backend.ServerError as exc:
+                raise RagError(str(exc)) from exc
+            self.model_name = llama_backend.model_name(props)
+            self._model = props
+            log.info("Using llama-server at %s (%s).", config.LLAMA_SERVER_URL, self.model_name)
         if self._model is None:
-            log.info(f"🔄 Loading local MLX model ({self.model_name}) into M4 Unified Memory...")
+            log.info(f"🔄 Loading local MLX model ({self.model_name}) into unified memory...")
             self._model, self._tokenizer = load(self.model_name)
             log.info("✅ Local MLX model loaded successfully!")
             if config.DRAFT_MODEL and self._draft_model is None:
@@ -5007,7 +5025,17 @@ class RagEngine:
         from sentence_transformers import CrossEncoder  # noqa: PLC0415
 
         log.info("Loading cross-encoder %s...", config.RERANKER_MODEL)
-        return CrossEncoder(config.RERANKER_MODEL, max_length=config.RERANK_MAX_LENGTH)
+
+        def local(device):
+            return CrossEncoder(config.RERANKER_MODEL, max_length=config.RERANK_MAX_LENGTH, device=device)
+
+        if config.RERANK_DEVICE == "llama-server":
+            try:
+                return llama_backend.Reranker(fallback=lambda: local("cpu"))
+            except llama_backend.ServerError as exc:
+                log.warning("GPU reranker unavailable (%s); using the CPU.", exc)
+                return local("cpu")
+        return local(None if config.RERANK_DEVICE == "auto" else config.RERANK_DEVICE)
 
     def _bm25_search(
         self, query: str, k: int, doc_types: list[str] | None

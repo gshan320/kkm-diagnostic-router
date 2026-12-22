@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Everything left that the Mac can do alone (no cloud tokens). Log: data/cards/overnight.log
+# Everything left that this machine can do alone (no cloud tokens). Log: data/cards/overnight.log
 set -u
 cd "$(dirname "$0")/.."
 source ../.venv/bin/activate

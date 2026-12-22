@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# [MAC] Gate 3 + structured-output smoke test for the Dell MedGemma 2 node.
+# Gate 3 + structured-output smoke test for the Dell MedGemma 2 node.
 # See docs/workstation-setup-mac-dell.md, steps M1-M2. Synthetic text only - never patient data.
 #
 # Usage:   DELL=<dell-ip> backend/tools/check_reviewer_node.sh   [PORT=8080]
-# The API key is read from the macOS Keychain (service "kkm-reviewer-key"), stored once with:
-#   security add-generic-password -a "$USER" -s kkm-reviewer-key -w      (prompts; nothing in shell history)
+# The API key is read from the OS key store (service "kkm-reviewer-key"), stored once with
+# (both prompt, so nothing lands in the shell history):
+#   macOS   security add-generic-password -a "$USER" -s kkm-reviewer-key -w
+#   Linux   secret-tool store --label="KKM reviewer key" service kkm-reviewer-key
 set -uo pipefail
 
 DELL="${DELL:?set DELL=<dell-ip>}"
 PORT="${PORT:-8080}"
 BASE="http://$DELL:$PORT"
-KEY="$(security find-generic-password -s kkm-reviewer-key -w 2>/dev/null)" || {
-  echo "FAIL  no key in Keychain - run: security add-generic-password -a \"\$USER\" -s kkm-reviewer-key -w"; exit 1; }
+if [[ "$(uname -s)" == Darwin ]]; then
+  KEY="$(security find-generic-password -s kkm-reviewer-key -w 2>/dev/null)" || KEY=""
+else
+  KEY="$(secret-tool lookup service kkm-reviewer-key 2>/dev/null)" || KEY=""
+fi
+[[ -n "$KEY" ]] || { echo "FAIL  no key in the OS key store - see the top of this script"; exit 1; }
 AUTH() { printf 'Authorization: Bearer %s' "$KEY"; }   # passed via -H @<(...) so the key never shows in `ps`
 fails=0
 pass() { echo "PASS  $*"; }

@@ -37,7 +37,6 @@ import json
 import re
 import sys
 from functools import lru_cache
-from pathlib import Path
 
 from . import config, indications
 
@@ -125,7 +124,7 @@ def build() -> list[dict]:
 
     terms = _drug_terms()
     rows: list[dict] = []
-    for pdf in sorted(Path(config.RAW_PDF_DIR).glob("*.pdf")):
+    for pdf in config.pdf_files():
         doc = pymupdf.open(pdf)
         for i, page in enumerate(doc):
             text = re.sub(r"\xad\s*", "", page.get_text())  # soft hyphens split words

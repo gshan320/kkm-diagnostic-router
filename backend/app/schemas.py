@@ -1280,7 +1280,7 @@ class HealthResponse(BaseModel):
     model_loaded: bool = Field(
         False,
         description=(
-            "True once the local MLX weights are resident in memory. The first "
+            "True once the local model is resident in memory. The first "
             "request after boot loads them and is correspondingly slow."
         ),
     )

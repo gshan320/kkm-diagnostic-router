@@ -18,6 +18,12 @@ Run from the backend directory:
 """
 import sys
 
+from app import config
+
+if config.LLM_ENGINE != "mlx":
+    print("SKIPPED: the snapshot path is MLX-only; this platform uses llama.cpp.")
+    sys.exit(0)
+
 import mlx.core as mx
 from mlx_lm.models.cache import ArraysCache, KVCache
 

@@ -379,7 +379,9 @@ def _api_key() -> str:
     if _key_cache is None:
         try:
             out = subprocess.run(
-                ["security", "find-generic-password", "-s", config.REVIEWER_KEYCHAIN_SERVICE, "-w"],
+                (["security", "find-generic-password", "-s", config.REVIEWER_KEYCHAIN_SERVICE, "-w"]
+                 if config.KKM_PLATFORM == "macos" else
+                 ["secret-tool", "lookup", "service", config.REVIEWER_KEYCHAIN_SERVICE]),
                 capture_output=True, text=True, timeout=10,
             )
             _key_cache = out.stdout.strip() if out.returncode == 0 else ""
@@ -404,7 +406,7 @@ def _request(path: str, body: dict | None, timeout: float) -> dict:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
-            raise RuntimeError("the reviewer rejected the API key (check the Keychain entry)") from exc
+            raise RuntimeError("the reviewer rejected the API key (check the Keychain / GNOME Keyring entry)") from exc
         raise RuntimeError(f"reviewer HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise Unavailable(f"reviewer unreachable or too slow: {exc}") from exc

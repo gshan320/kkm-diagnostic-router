@@ -15,11 +15,9 @@ Supporting endpoints: `GET /health`, `GET /api/v1/stats`.
 
 - **Backend** FastAPI + Pydantic v2, ChromaDB (persistent, cosine), PyMuPDF,
   `sentence-transformers/all-MiniLM-L6-v2` (local embeddings, 384-dim).
-- **LLM** A **local MLX model on Apple Silicon** via `mlx-lm` — default
-  `mlx-community/Llama-3.2-3B-Instruct-4bit`, overridable with
-  `LOCAL_MLX_MODEL`. Weights are loaded once into unified memory on the first
-  request (`_ensure_model_loaded`) and reused for the process lifetime, so the
-  first call after boot is slow and later ones are not.
+- **LLM** A **local model**, on the engine that suits the machine (see
+  [Platforms](#platforms-macos-and-linux)): **MLX** on Apple Silicon, **llama.cpp**
+  on Linux with an NVIDIA GPU. Weights are loaded once and reused.
   **No API key, no network call at inference time.**
 - **Frontend** Next.js 16 App Router, React 19, Tailwind v4, react-markdown +
   remark-gfm (comparative tables).
@@ -149,6 +147,24 @@ the UI's red "CATEGORY UNVERIFIED" chip trustworthy rather than aspirational.
 
 Mode B is a single non-streaming `generate()` call returning markdown.
 
+## Platforms: macOS and Linux
+
+One setting, `KKM_PLATFORM` in `backend/.env`, switches everything that differs:
+
+| | `macos` | `linux` |
+|---|---|---|
+| Settings file | `backend/platforms/macos.env` | `backend/platforms/linux.env` |
+| Language model | MLX, inside the API process | llama.cpp `llama-server`, started and stopped by `run.sh` |
+| Embedder / reranker | CPU / Apple GPU | CPU / NVIDIA GPU (a second small `llama-server`; CPU if it is not running) |
+| Reviewer API key | Keychain | GNOME Keyring (`secret-tool`) |
+| OCR for scanned PDFs | `tools/ocr_pdf.swift` | `tools/ocr_pdf.py` (Tesseract) |
+| Power | macOS decides | Performance mode held while the model server runs |
+
+The default, `auto`, follows the machine. Precedence: shell environment, then
+`backend/.env`, then the platform file, then `app/config.py`. `config.py` and the
+shell scripts read the same files. Linux setup, measurements and tuning are in
+[docs/platform-linux.md](docs/platform-linux.md).
+
 ## Setup
 
 ```bash
@@ -162,8 +178,9 @@ cd frontend && npm run dev                   # UI  on :3000
 `./init_project.sh --ingest` does the ingestion step for you.
 
 `backend/.env` is **optional** — every setting has a working default. The one
-thing that does need the network is the very first inference: `mlx-lm` downloads
-the model weights from Hugging Face and caches them under `~/.cache/huggingface`.
+thing that does need the network is the model: on macOS `mlx-lm` downloads the
+weights on the first inference, on Linux `backend/tools/get_llama_models.sh` fetches
+them once (docs/platform-linux.md). Both use `~/.cache/huggingface` for the retrieval models.
 Pre-pull them if the deployment machine is air-gapped.
 
 ## Ingestion
@@ -456,7 +473,9 @@ cd backend && python -m app.ingest --reset
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LOCAL_MLX_MODEL` | `mlx-community/Qwen3.5-9B-6bit` | local MLX model for both modes. On trial from 2026-10-09 against the `mlx-community/Qwen3-8B-4bit` baseline — see Model selection |
+| `KKM_PLATFORM` | `auto` | `auto`, `macos` or `linux` — see Platforms |
+| `LLAMA_MODEL` / `LLAMA_TOKENIZER` | see `platforms/linux.env` | Linux: the GGUF and the matching tokenizer |
+| `LOCAL_MLX_MODEL` | `mlx-community/Qwen3.5-9B-6bit` | macOS: local MLX model for both modes. On trial from 2026-10-09 against the `mlx-community/Qwen3-8B-4bit` baseline — see Model selection |
 | `MAX_TOKENS_TRIAGE` | `4000` | generation cap, Mode A |
 | `MAX_TOKENS_INQUIRY` | `32000` | generation cap, Mode B |
 | `EMBEDDING_MODEL` | `abhinand/MedEmbed-large-v0.1` | 1024-dim medical retrieval embedder. **Changing this requires `ingest --reset`** |
@@ -464,6 +483,7 @@ cd backend && python -m app.ingest --reset
 | `CANDIDATE_K` | `30` | pool size the cross-encoder reranks. Measured optimum — see Retrieval |
 | `HYBRID_ENABLED` / `RERANK_ENABLED` | `1` / `1` | A/B a retrieval layer out without touching code |
 | `RERANKER_MODEL` | `BAAI/bge-reranker-base` | cross-encoder |
+| `RERANK_DEVICE` | see `platforms/*.env` | `auto`, `cpu`, `cuda` or `llama-server` |
 | `RED_FLAGS_ENABLED` / `RED_FLAG_CHUNKS_PER_RULE` / `RED_FLAG_MAX_CHUNKS` | `1` / `3` / `15` | deterministic recall floor |
 | `TRIAGE_K` / `CPG_K` / `DRUG_K` | `8` / `12` / `8` | Mode A retrieval depth |
 | `PAEDS_K` | `6` | extra Paediatric Protocols pass for children |

@@ -48,6 +48,7 @@ can hold MedGemma 2 E4B by itself and review a report in an estimated ~30 s, in 
 Rejected on purpose:
 - Splitting one model across both laptops (llama.cpp RPC over Wi-Fi is slower than either alone).
 - Qwen on the Dell (a 9B model doesn't fit 6 GB VRAM at good quality).
+  Superseded 2026-12-22: Qwen3.5-9B Q4_K_M runs on it under Fedora, see [platform-linux.md](platform-linux.md).
 - Docker or WSL2 (an extra layer with no gain).
 - Any exposure to the internet.
 

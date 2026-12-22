@@ -16,7 +16,7 @@ Every Mode A and Mode B run - success or failure - is appended to the audit
 store (audit.py) with the code / corpus / model fingerprints that produced it.
 
 Endpoints are plain `def`, so FastAPI runs the (synchronous) ChromaDB queries
-and local MLX generation in its threadpool instead of blocking the event loop.
+and local generation in its threadpool instead of blocking the event loop.
 """
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ def _record_failure(engine, mode: str, origin: str, job_id: str, request: dict,
 def _fail(exc: RagError) -> HTTPException:
     """503 = the service is not ready to answer; 502 = the model misbehaved."""
     message = str(exc).lower()
-    if "index empty" in message or "index is empty" in message:
+    if "index empty" in message or "index is empty" in message or "is not reachable" in message:
         return HTTPException(status_code=503, detail=str(exc))
     return HTTPException(status_code=502, detail=str(exc))
 
@@ -327,7 +327,7 @@ def list_flags(limit: int = 200) -> list[dict]:
 def source_pdf(filename: str) -> FileResponse:
     """Serve one corpus PDF so a citation link can open it at its page
     (`...#page=N`). Only names that exist in raw_pdfs/ are served - no paths."""
-    names = {p.name: p for p in config.RAW_PDF_DIR.glob("*.pdf")}
+    names = {p.name: p for p in config.pdf_files()}
     path = names.get(filename)
     if path is None:
         raise HTTPException(status_code=404, detail="Not a corpus document.")

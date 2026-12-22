@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator, Sequence
@@ -888,7 +889,8 @@ def _ocr_sidecar(path: Path) -> dict:
 
 def _ocr_pages(path: Path) -> list[str]:
     """OCR text for a scanned PDF, from `<file>.pdf.ocr.json` written by
-    tools/ocr_pdf.swift (Apple Vision). Used only for pages whose own text
+    tools/ocr_pdf.swift (Apple Vision) or, on Linux, tools/ocr_pdf.py
+    (Tesseract). Used only for pages whose own text
     layer is empty - two MOH CPGs (Sore Throat 2003, Non-Variceal UGIB 2003)
     are page images with no text layer at all."""
     side = path.with_name(path.name + ".ocr.json")
@@ -905,7 +907,7 @@ def load_pdf_chunks(
     tokenizer: Tokenizer, report: IngestReport, only: set[str] | None = None
 ) -> Iterator[Chunk]:
     """`only`: filenames to process (the rest are skipped) - `--new-only`."""
-    pdfs = sorted(config.RAW_PDF_DIR.glob("*.pdf"))
+    pdfs = config.pdf_files()
     if only is not None:
         pdfs = [p for p in pdfs if p.name in only]
     if not pdfs and only is None:
@@ -1156,7 +1158,7 @@ def fukkm_text_block(norm: dict) -> str:
 
 
 def load_fukkm_chunks(tokenizer: Tokenizer, report: IngestReport) -> Iterator[Chunk]:
-    for path in sorted(config.RAW_JSON_DIR.glob("*.json")):
+    for path in config.visible_files(config.RAW_JSON_DIR, "*.json"):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:
@@ -1311,7 +1313,19 @@ def get_client():
     return chromadb.PersistentClient(path=str(config.CHROMA_DIR))
 
 
+# ChromaDB's client set-up is not thread-safe: two threads opening the same path
+# at once fail with "'RustBindingsAPI' object has no attribute 'bindings'". It
+# happened whenever /health was polled while the start-up warm-up was opening the
+# index (reproduced 3 times in 5, 2026-12-22), and left the warm-up failed.
+_open_lock = threading.RLock()
+
+
 def get_collection(reset: bool = False):
+    with _open_lock:
+        return _open_collection(reset)
+
+
+def _open_collection(reset: bool):
     client = get_client()
     if reset:
         try:
@@ -1369,7 +1383,7 @@ def build_index(reset: bool = False, dry_run: bool = False, web_only: bool = Fal
         # Only PDFs not yet in the index: minutes instead of an hour. Chunk ids
         # are derived from the file and page, so an upsert never duplicates.
         have = _indexed_filenames()
-        fresh = {p.name for p in config.RAW_PDF_DIR.glob("*.pdf")} - have
+        fresh = {p.name for p in config.pdf_files()} - have
         log.info("--new-only: %d PDF(s) not yet indexed: %s", len(fresh), ", ".join(sorted(fresh)) or "none")
         chunks = list(load_pdf_chunks(tokenizer, report, only=fresh))
     else:

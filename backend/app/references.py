@@ -152,7 +152,7 @@ def build_cited() -> list[dict]:
     from . import population, source_policy  # noqa: PLC0415
     from .ingest import parse_title  # noqa: PLC0415
     out: dict[str, dict] = {}
-    for path in sorted(config.RAW_PDF_DIR.glob("*.pdf")):
+    for path in config.pdf_files():
         basis, _ = source_policy.basis(path.name)
         if basis not in (source_policy.KKM, source_policy.MALAYSIAN_BODY):
             continue

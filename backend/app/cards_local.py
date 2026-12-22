@@ -140,8 +140,20 @@ def main() -> None:
     out_dir: Path = args.out
     t_run = time.time()
 
-    from mlx_lm import generate, load  # noqa: PLC0415
-    model, tok = load(config.LOCAL_MLX_MODEL)
+    if config.LLM_ENGINE == "mlx":
+        from mlx_lm import generate, load  # noqa: PLC0415
+        model, tok = load(config.LOCAL_MLX_MODEL)
+        engine_name = config.LOCAL_MLX_MODEL
+
+        def write(prompt: str) -> str:
+            return generate(model, tok, prompt=prompt, max_tokens=MAX_TOKENS, verbose=False)
+    else:
+        from . import llama_backend  # noqa: PLC0415
+        props, tok = llama_backend.load()
+        engine_name = llama_backend.model_name(props)
+
+        def write(prompt: str) -> str:
+            return llama_backend.generate(prompt, MAX_TOKENS)
     out_dir.mkdir(parents=True, exist_ok=True)
     stems = [p.stem for p in PACKETS_DIR.glob("*.txt") if not (out_dir / f"{p.stem}.json").exists()]
     if args.only:
@@ -150,7 +162,7 @@ def main() -> None:
             raise SystemExit(f"no such packet(s): {missing}")
         stems = [s for s in stems if s in args.only]
     todo = _order(stems)
-    print(f"{len(todo)} packet(s) to extract with {config.LOCAL_MLX_MODEL}", flush=True)
+    print(f"{len(todo)} packet(s) to extract with {engine_name}", flush=True)
     for n, stem in enumerate(todo, start=1):
         if args.limit and n > args.limit:
             break
@@ -174,7 +186,7 @@ def main() -> None:
                 prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
                                                  enable_thinking=False)
                 try:
-                    raw = generate(model, tok, prompt=prompt, max_tokens=MAX_TOKENS, verbose=False)
+                    raw = write(prompt)
                     conds = _json(raw).get("conditions") or []
                 except Exception as exc:  # one bad window never stops the run
                     print(f"  window {w} failed: {exc}", flush=True)
@@ -184,7 +196,7 @@ def main() -> None:
                 log.flush()
                 print(f"  [{n}/{len(todo)}] {stem} window {w + 1}/{len(windows)}: "
                       f"{sum(len(c.get('items') or []) for c in conds)} items", flush=True)
-        payload = {"packet": stem, "document": head, "extractor": config.LOCAL_MLX_MODEL,
+        payload = {"packet": stem, "document": head, "extractor": engine_name,
                    "conditions": [c for w in sorted(done) for c in done[w] if isinstance(c, dict)]}
         (out_dir / f"{stem}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"DONE {stem}: {len(payload['conditions'])} condition blocks in {time.time() - t0:.0f}s", flush=True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -10,6 +11,23 @@ from dotenv import load_dotenv
 # backend/app/config.py -> backend/
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BACKEND_DIR / ".env")
+
+# ------------------------------------------------------------------ platform
+# KKM_PLATFORM picks backend/platforms/<name>.env, the one place where macOS and
+# Linux settings differ. "auto" follows the machine. Order of precedence: the
+# shell's environment, then backend/.env, then the platform file, then the
+# defaults in this module. The shell scripts read the same files
+# (tools/platform_env.sh).
+_PLATFORMS = {"darwin": "macos", "linux": "linux"}
+KKM_PLATFORM = os.getenv("KKM_PLATFORM", "auto").strip().lower() or "auto"
+if KKM_PLATFORM == "auto":
+    KKM_PLATFORM = _PLATFORMS.get(platform.system().lower(), "linux")
+_platform_file = BACKEND_DIR / "platforms" / f"{KKM_PLATFORM}.env"
+if not _platform_file.exists():
+    raise RuntimeError(
+        f"KKM_PLATFORM={KKM_PLATFORM!r} has no settings file {_platform_file}. "
+        "Use auto, macos or linux.")
+load_dotenv(_platform_file)
 
 # ---------------------------------------------------------------- filesystem
 DATA_DIR = BACKEND_DIR / "data"
@@ -19,6 +37,17 @@ CHROMA_DIR = DATA_DIR / "chroma_db"
 FUKKM_JSON = RAW_JSON_DIR / "fukkm_database.json"
 
 COLLECTION_NAME = "kkm_corpus"
+
+
+def visible_files(folder: Path, pattern: str) -> list[Path]:
+    """Sorted matches without hidden files. macOS writes a "._name.pdf" beside
+    every file it puts on a USB (exFAT) drive, and glob("*.pdf") returns those:
+    on another machine each one would be read as a broken guideline."""
+    return sorted(p for p in folder.glob(pattern) if not p.name.startswith("."))
+
+
+def pdf_files() -> list[Path]:
+    return visible_files(RAW_PDF_DIR, "*.pdf")
 
 # ---------------------------------------------------------------- embeddings
 # MedEmbed-large-v0.1: 1024 dims, max_seq_length 512, fine-tuned for medical
@@ -56,6 +85,11 @@ RERANK_ENABLED = os.getenv("RERANK_ENABLED", "1") not in ("0", "false", "False")
 # Heat p10/p9/p6, Hyperkalaemia p17; ACS aspirin, ticagrelor, clopidogrel).
 RERANK_POOL = int(os.getenv("RERANK_POOL", "15"))
 RERANK_MAX_LENGTH = int(os.getenv("RERANK_MAX_LENGTH", "320"))
+# Where the cross-encoder runs: "auto" (the library picks: Apple GPU on a Mac),
+# "cpu", "cuda", or "llama-server" (Linux: a small second server on the GPU, with
+# the CPU as fallback; see llama_backend.Reranker).
+RERANK_DEVICE = os.getenv("RERANK_DEVICE", "auto")
+RERANK_SERVER_URL = os.getenv("RERANK_SERVER_URL", "http://127.0.0.1:8082").rstrip("/")
 
 # ------------------------------------------------------------ generation speed
 # Measured on the paediatric dengue case, Qwen3-8B-4bit on an M4 Air:
@@ -93,6 +127,11 @@ RED_FLAG_MAX_CHUNKS = int(os.getenv("RED_FLAG_MAX_CHUNKS", "15"))
 RED_FLAGS_ENABLED = os.getenv("RED_FLAGS_ENABLED", "1") not in ("0", "false", "False")
 
 # ---------------------------------------------------------------------- LLM
+# LLM_ENGINE: "mlx" (Apple Silicon, in this process) or "llamacpp" (a local
+# llama-server on an NVIDIA GPU, see llama_backend.py). Set by the platform file.
+LLM_ENGINE = os.getenv("LLM_ENGINE", "mlx").strip().lower()
+if LLM_ENGINE not in ("mlx", "llamacpp"):
+    raise RuntimeError(f"LLM_ENGINE must be mlx or llamacpp, not {LLM_ENGINE!r}")
 # Local MLX model on Apple Silicon. Weights are pulled from Hugging Face on
 # first use and cached under ~/.cache/huggingface; inference is fully offline.
 # The default matches backend/.env so a missing .env never silently downloads
@@ -100,6 +139,12 @@ RED_FLAGS_ENABLED = os.getenv("RED_FLAGS_ENABLED", "1") not in ("0", "false", "F
 LOCAL_MLX_MODEL = os.getenv(
     "LOCAL_MLX_MODEL", "mlx-community/Qwen3.5-9B-6bit"
 )
+# llama.cpp engine. LLAMA_TOKENIZER supplies the chat template and must be the
+# same model as the GGUF. The server's own settings (model, context, flags) are in
+# the platform file and read by tools/run_llama_server.sh.
+LLAMA_SERVER_URL = os.getenv("LLAMA_SERVER_URL", "http://127.0.0.1:8081").rstrip("/")
+LLAMA_TOKENIZER = os.getenv("LLAMA_TOKENIZER", "mlx-community/Qwen3-8B-4bit")
+LLAMA_TIMEOUT_S = float(os.getenv("LLAMA_TIMEOUT_S", "600"))
 # 4000 is ample for a full DiagnosticSchema. The old 16000 bought nothing but
 # wall-clock: no model here produces 16k tokens of clinical value.
 MAX_TOKENS_TRIAGE = int(os.getenv("MAX_TOKENS_TRIAGE", "4000"))
@@ -200,7 +245,7 @@ ALLOWED_ORIGINS = [
 
 
 def _own_lan_origin() -> str | None:
-    """http://<this Mac's LAN IPv4>:3000, the "Network" URL `next dev` prints.
+    """http://<this machine's LAN IPv4>:3000, the "Network" URL `next dev` prints.
 
     A browser on this machine opened at that address sends it as the Origin, so
     it must be allowed too. A UDP connect sends no packets; it only asks the OS
@@ -313,8 +358,9 @@ QUOTED_GAP_MAX = int(os.getenv("QUOTED_GAP_MAX", "4"))
 # docs/workstation-setup-mac-dell.md section 4.
 REVIEWER_ENABLED = os.getenv("REVIEWER_ENABLED", "0") in ("1", "true", "True")
 REVIEWER_URL = os.getenv("REVIEWER_URL", "").rstrip("/")
-# Empty -> read from the macOS Keychain (service below), so the key need not sit
-# in a plain-text file. Set it here only on a machine without a Keychain.
+# Empty -> read from the OS key store under the service name below, so the key
+# need not sit in a plain-text file: the Keychain on macOS, the GNOME Keyring
+# (secret-tool) on Linux.
 REVIEWER_API_KEY = os.getenv("REVIEWER_API_KEY", "")
 REVIEWER_KEYCHAIN_SERVICE = os.getenv("REVIEWER_KEYCHAIN_SERVICE", "kkm-reviewer-key")
 # The Dell's GPU is capped by its worn battery. At -c 32768 (comms #11) a full

@@ -14,8 +14,9 @@ frontend/next-env.d.ts
 frontend/.env.local
 *.tsbuildinfo
 
-# macOS
+# macOS (._* are the resource files it writes on USB drives)
 .DS_Store
+._*
 
 # ---------------------------------------------------------------------------
 # Corpus inputs. Deliberately NOT committed, for three separate reasons:
@@ -52,6 +53,7 @@ backend/data/eval_sources/**/*
 backend/data/audit/
 backend/data/eval_runs/
 backend/data/.gpu.lock
+backend/data/logs/
 
 # Documents removed from the index by the source policy (app/source_policy.py),
 # kept on disk so a decision can be reversed without a re-download.

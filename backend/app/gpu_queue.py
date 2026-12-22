@@ -4,7 +4,7 @@ Why this exists
 ---------------
 The API endpoints are plain `def`, so FastAPI runs each request on its own
 threadpool thread - and until 2026-09-30 nothing stopped two of them entering
-MLX generation together. On a 16 GB machine that is the worst of both worlds:
+generation together. On a 16 GB machine that is the worst of both worlds:
 both runs share one GPU, so each takes roughly twice as long, and the second
 KV cache pushes the machine into swap (6 GB of swap was in use when this was
 measured). A second clinician pressing Submit made the FIRST clinician's report
