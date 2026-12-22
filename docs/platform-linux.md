@@ -10,6 +10,7 @@ driver 620.85.02. Results against Windows and the Mac are in
 backend/tools/build_llama_cpp.sh      # llama-server, built in a CUDA 12.9 container (podman)
 ./init_project.sh                     # Python environment, frontend packages, checks
 backend/tools/get_llama_models.sh     # Qwen3.5-9B (5.7 GB) and the reranker, into ~/llm/models
+(cd backend && ../.venv/bin/python -m app.sentence_vectors)   # optional, once the index exists: see "Stored sentence vectors"
 ./backend/run.sh                      # starts both model servers and the API, stops them on exit
 cd frontend && npm run build && npm run start
 ```
@@ -79,8 +80,25 @@ Website sample "Adult chest pain, shocked", seconds:
 | Checks | 2.6 | 0.2 |
 | **Total** | **95.3** | **86.6** |
 
-The largest retrieval cost left is embedding about 150 guideline sentences on the CPU, 14 s per report. Those sentences
-come from the fixed corpus, so storing their vectors would remove most of it. Not built.
+These runs were made before the sentence vectors below were stored.
+
+## Stored sentence vectors
+
+Every report ranks 100-200 guideline sentences against the patient's problem. Embedding them took 9-16 s of CPU each
+time. `app/sentence_vectors.py` now keeps the vectors in `backend/data/sentence_vectors.db`, on macOS as well.
+
+- Checked on six cases (ACS, dengue, asthma, eclampsia, snakebite, rhabdomyolysis): the sentences sent to the model were
+  identical with and without the store, and the step fell to 0.4 s.
+- Full report, `acs-stemi-58m`, both runs straight after a restart: 82.8 s before, 65.7 s with the vectors stored.
+  Website sample: 86.6 s before, 76.5 s after. The clinical content was identical in both.
+- A report saves the vectors it is missing, so only the first report on a topic pays. The command above fills all
+  83,000 in advance; it can be stopped and restarted. The full file is 391 MB.
+- Filling everything on the CPU was stopped early: an estimated two hours or more, at 92-93 C. This machine's file was
+  made on the GPU instead (23 minutes, a separate PyTorch CUDA environment, not part of the project). Of 6,656
+  sentences computed both ways, no value differed by more than 0.000005, and the six cases above were identical.
+- Only guideline sentences are stored, as a hash and a vector. Text from the patient's intake is never written there.
+- After a re-ingest, run it again for new text. Old rows are harmless; delete the file to reclaim the space.
+- `SENTENCE_VECTORS=0` in `backend/.env` turns it off.
 
 ## Known limits
 

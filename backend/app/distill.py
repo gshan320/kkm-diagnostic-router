@@ -141,14 +141,18 @@ def distill(
     quantity_bonus: float = 0.05,
     always_keep: Callable[[str], bool] | None = None,
     max_extra: int = 2,
+    embed_sentences: Callable[[list[str]], Sequence] | None = None,
 ) -> list[Scored]:
-    """Score and select sentences for every chunk (see module docstring)."""
+    """Score and select sentences for every chunk (see module docstring).
+
+    `embed_sentences` may store what it is given (sentence_vectors.py), so it gets
+    guideline sentences only. The queries describe the patient: always `embed`."""
     split = [(c, *sentences(c.text)) for c in chunks]
     flat = [s for _, _, ss in split for s in ss]
     if not flat or not queries:
         return [Scored(c, h, ss, [0.0] * len(ss), list(range(len(ss)))) for c, h, ss in split]
-    vecs = np.asarray(embed(queries + flat), dtype=np.float32)
-    q, sv = vecs[: len(queries)], vecs[len(queries):]
+    q = np.asarray(embed(queries), dtype=np.float32)
+    sv = np.asarray((embed_sentences or embed)(flat), dtype=np.float32)
     best_all = (sv @ q.T).max(axis=1)  # embeddings are normalised: dot = cosine
     out: list[Scored] = []
     pos = 0

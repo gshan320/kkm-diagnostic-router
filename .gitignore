@@ -73,3 +73,7 @@ backend/data/cards/raw/
 backend/data/cards/raw_qwen3-8b/
 backend/data/cards/rejected.json
 backend/data/cards/overnight.log
+# Embeddings of guideline sentences, refilled by reports or by
+# `python -m app.sentence_vectors`. The second pattern is SQLite's own -wal/-shm.
+backend/data/sentence_vectors.db
+backend/data/sentence_vectors.db-*

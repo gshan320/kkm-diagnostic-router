@@ -484,6 +484,7 @@ cd backend && python -m app.ingest --reset
 | `HYBRID_ENABLED` / `RERANK_ENABLED` | `1` / `1` | A/B a retrieval layer out without touching code |
 | `RERANKER_MODEL` | `BAAI/bge-reranker-base` | cross-encoder |
 | `RERANK_DEVICE` | see `platforms/*.env` | `auto`, `cpu`, `cuda` or `llama-server` |
+| `SENTENCE_VECTORS` | `1` | keep guideline-sentence embeddings between reports; fill them with `python -m app.sentence_vectors` |
 | `RED_FLAGS_ENABLED` / `RED_FLAG_CHUNKS_PER_RULE` / `RED_FLAG_MAX_CHUNKS` | `1` / `3` / `15` | deterministic recall floor |
 | `TRIAGE_K` / `CPG_K` / `DRUG_K` | `8` / `12` / `8` | Mode A retrieval depth |
 | `PAEDS_K` | `6` | extra Paediatric Protocols pass for children |

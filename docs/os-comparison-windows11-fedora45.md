@@ -53,6 +53,8 @@ Recorded case `acs-stemi-58m`. The Mac answers were rescored with today's answer
 - Qwen3.5-9B has no recorded chest pain run on the Mac, so it is not known whether the Mac would score the same.
 - This is one case. The code and corpus also changed after the Mac runs, so the time difference is not purely the
   machine.
+- These runs predate the stored sentence vectors, which cut run 2's time to 65.7 s with identical content
+  ([platform-linux.md](platform-linux.md)).
 - Runs 1 and 2 used identical input and differ by 5 points. The server had 0 prompt tokens cached in run 1 and 1,546 in
   run 2; runs 2 and 3 gave identical answers. Run 3 is faster because the whole prompt was cached.
 

@@ -22,7 +22,7 @@ from . import (
     attention_audit, cards, complications, disposition_rules,
     completeness, config, contraindications, distill, dosing, focus, formulary, gpu_queue,
     indications, llama_backend, mts_complaints, mts_table, negatives, population, progress, red_flags, redirection,
-    references, sections, topic, versioning,
+    references, sections, sentence_vectors, topic, versioning,
 )
 from .ingest import get_collection
 
@@ -5262,6 +5262,13 @@ class RagEngine:
             fn = build_embedding_function()
         return lambda texts: fn(list(texts))
 
+    @cached_property
+    def _embed_sentences(self):
+        """The same embedder for guideline sentences, whose vectors are stored."""
+        if not config.SENTENCE_VECTORS:
+            return self._embed
+        return sentence_vectors.SentenceVectors(config.SENTENCE_VECTORS_DB, self._embed)
+
     def _distill(self, chunks: list[Retrieved], queries: list[str],
                  edge: bool = True) -> tuple[list[Retrieved], str]:
         """A3 (distill.py): keep each clinical chunk's most relevant sentences,
@@ -5281,7 +5288,8 @@ class RagEngine:
                             and distill._QUANTITY.search(t))
 
             scored = distill.distill(clinical, queries, self._embed,
-                                     per_chunk=config.DISTILL_SENTENCES, always_keep=dose_sentence)
+                                     per_chunk=config.DISTILL_SENTENCES, always_keep=dose_sentence,
+                                     embed_sentences=self._embed_sentences)
             # Budget: drop whole low-relevance chunks until the clinical text
             # fits, but never a document's last passage.
             # ~3.5 characters per token for this text (lowercased, numeric);

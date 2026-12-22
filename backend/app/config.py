@@ -309,6 +309,9 @@ TOPIC_GATE = os.getenv("TOPIC_GATE", "1") not in ("0", "false", "False")
 # names a drug with a dose), order passages edge-first, fit a token budget.
 DISTILL = os.getenv("DISTILL", "1") not in ("0", "false", "False")
 DISTILL_SENTENCES = int(os.getenv("DISTILL_SENTENCES", "5"))
+# Keep the embeddings of guideline sentences between reports (sentence_vectors.py).
+SENTENCE_VECTORS = os.getenv("SENTENCE_VECTORS", "1") == "1"
+SENTENCE_VECTORS_DB = Path(os.getenv("SENTENCE_VECTORS_DB", str(DATA_DIR / "sentence_vectors.db")))
 CONTEXT_BUDGET_TOKENS = int(os.getenv("CONTEXT_BUDGET_TOKENS", "3500"))
 # Reference-list pages (17.5% of clinical chunks) are skipped at retrieval and
 # dropped before the prompt; their paper titles read as treatment text.
