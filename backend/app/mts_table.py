@@ -401,13 +401,19 @@ ECG_AF_OVER_100 = "atrial_fibrillation_over_100"
 ECG_FREQUENT_ECTOPICS = "frequent_ectopics"
 ECG_BLOCK_OR_PAUSE = "blocks_or_sinus_pauses"
 ECG_TALL_TENTED_T = "tall_tented_t_waves"
+# Page 7 prints one cell, "ST elevations or depressions". Triage does not need to
+# tell them apart; treatment does - a fibrinolytic is for ST elevation - so the
+# form records which (2026-12-22). The combined value is no longer offered; it
+# stays valid for intakes and evaluation cases saved before the split.
+ECG_ST_ELEVATION = "st_elevation"
+ECG_ST_DEPRESSION = "st_depression"
 ECG_ST_ELEVATION_OR_DEPRESSION = "st_elevations_or_depressions"
 ECG_WIDE_COMPLEX_TACHY = "wide_complex_tachycardia"
 ECG_NARROW_COMPLEX_TACHY_OVER_150 = "narrow_complex_tachycardia_over_150"
 ECG_VALUES: tuple[str, ...] = (
     ECG_NORMAL, ECG_NO_ST_T_CHANGES, ECG_NO_FINDINGS_ONGOING_PAIN,
     ECG_AF_OVER_100, ECG_FREQUENT_ECTOPICS, ECG_BLOCK_OR_PAUSE,
-    ECG_TALL_TENTED_T, ECG_ST_ELEVATION_OR_DEPRESSION,
+    ECG_TALL_TENTED_T, ECG_ST_ELEVATION, ECG_ST_DEPRESSION, ECG_ST_ELEVATION_OR_DEPRESSION,
     ECG_WIDE_COMPLEX_TACHY, ECG_NARROW_COMPLEX_TACHY_OVER_150,
 )
 
@@ -1002,8 +1008,11 @@ ADULT_RULES: list[Rule] = [
     ),
     Rule(
         2, "ECG", "ST elevations or depressions", 7,
-        lambda c: c.any_("ecg", ECG_ST_ELEVATION_OR_DEPRESSION),
-        lambda c: "ECG: ST elevation or depression",
+        lambda c: c.any_("ecg", ECG_ST_ELEVATION, ECG_ST_DEPRESSION, ECG_ST_ELEVATION_OR_DEPRESSION),
+        lambda c: ("ECG: ST elevation or depression" if c.any_("ecg", ECG_ST_ELEVATION_OR_DEPRESSION) else
+                   "ECG: " + " and ".join(name for value, name in ((ECG_ST_ELEVATION, "ST elevation"),
+                                                                   (ECG_ST_DEPRESSION, "ST depression"))
+                                          if c.any_("ecg", value))),
         note="LEVEL 2, not Level 3. UNIMPLEMENTED_ADULT_CELLS recorded this "
              "cell at Level 3 together with the Atrial Fibrillation group; the "
              "PDF word coordinates put \"ST elevations or depressions\" at "

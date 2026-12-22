@@ -33,7 +33,7 @@ const EXAMPLES: Array<{ label: string; value: TriageRequest }> = [
       onset: "45 minutes ago, sudden onset at rest",
       appearance: "appears_unwell",
       perfusion: "pale_cyanosed_cold_peripheries",
-      ecg_findings: ["st_elevations_or_depressions"],
+      ecg_findings: ["st_elevation"],
       comorbidities: ["diabetes"],
       allergies: "NKDA",
       current_medications: "Metformin 1 g BD, amlodipine 5 mg OD",

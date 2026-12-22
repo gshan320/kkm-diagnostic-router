@@ -66,7 +66,7 @@ patient entered the old way cannot change level because the fields now exist.
 | `breathing` | p4 Respiratory Distress | The speech-and-effort ladder, L1–L3. This is what SpO₂ alone misses: a compensating asthmatic holds a normal saturation while speaking in short phrases, and p4 puts that patient at Level 2 on the speech cell alone |
 | `perfusion` | p4 Shock State, p13 Circulation | `CRT > 2 seconds` (L2) through `Absent Radial Pulse` (L1). The early sign of paediatric shock — page 14's SBP bands are a late one |
 | `bleeding` | p5 Bleeding | A whole printed row, L1–L3, previously unreachable |
-| `ecg_findings` | p7 Initial Tests | All eleven printed ECG findings across four levels. Also the sharpest retrieval lever in the intake: the corpus holds *ACS (1st Ed, 2026)* and *NSTE-ACS (3rd Ed, 2021)* as separate documents and nothing else distinguishes them |
+| `ecg_findings` | p7 Initial Tests | All eleven printed ECG findings across four levels. Page 7 prints ST elevation and depression as one Level 2 cell; the form records which, because treatment differs (a fibrinolytic is for ST elevation). Also the sharpest retrieval lever in the intake: the corpus holds *ACS (1st Ed, 2026)* and *NSTE-ACS (3rd Ed, 2021)* as separate documents and nothing else distinguishes them |
 | `paediatric_signs` | p13 | The Paediatric Assessment Triangle danger signs. Page 13 makes them the decision on whether a child is triaged at all, and not one appears in page 14's bands |
 | `fever_history` | p7 Temp row | `History of Fever` / `No documented fever` (L4), read as one modifier |
 | `comorbidities` | p7 (`Immunocompromised`, L2) | One MTS cell; the rest change no level and exist so the drug checks fire on a recorded fact |

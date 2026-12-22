@@ -22,7 +22,7 @@ from . import (
     attention_audit, cards, complications, disposition_rules,
     completeness, config, contraindications, distill, dosing, focus, formulary, gpu_queue,
     indications, llama_backend, mts_complaints, mts_table, negatives, population, progress, red_flags, redirection,
-    references, sections, sentence_vectors, topic, versioning,
+    references, regimens, sections, sentence_vectors, topic, versioning,
 )
 from .ingest import get_collection
 
@@ -51,6 +51,7 @@ from .schemas import (
     KnowledgeGap,
     RedFlag,
     RetrievedSource,
+    RouteDose,
     SourceCaution,
     VitalInterpretation,
     TriageRequest,
@@ -325,6 +326,72 @@ def _match_formulary(
     return None
 
 
+_CLASS_NAME = re.compile(
+    r"\b(?:statins?|inhibitors?|blockers?|antagonists?|agonists?|antibiotics?|diuretics?|opioids?|nsaids?|"
+    r"nitrates?|anticoagulants?|antiplatelets?|(?:cortico)?steroids?|antiemetics?|benzodiazepines?|vasopressors?|"
+    r"inotropes?|bronchodilators?|antihypertensives?|analgesics?|macrolides?|cephalosporins?)\b", re.I)
+# Words that describe a class without naming it: never an alias on their own.
+_CLASS_ADJECTIVE = frozenset("high intensity moderate potent therapy class agent agents drug drugs dose loading "
+                             "dual oral intravenous long short acting".split())
+
+
+def _split_class_names(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
+    """A recommendation named by CLASS becomes one row per drug its own dose
+    text names. Nothing is added: a class whose dose names no drug stays as
+    written and is reported as a class.
+
+    2026-12-22: "High-intensity statin", dose "Atorvastatin 40-80 mg or
+    Rosuvastatin 20-40 mg", was looked up as a drug of that name and printed as
+    "NOT IN FORMULARY" - both are FUKKM drugs (138-140, 1403-1404)."""
+    child = req.age < config.PAEDIATRIC_AGE_YEARS
+    out: list[DrugRecommendation] = []
+    for drug in diagnostic.drug_recommendations:
+        name, stated = str(drug.drug_name or ""), _stated_dose(drug, req)
+        spans = []
+        if formulary.lookup(name, str(drug.route or ""), stated) is None and _CLASS_NAME.search(name):
+            for start, end, generic in formulary.mention_spans(stated):
+                if generic not in [g for _, _, g in spans]:
+                    spans.append((start, end, generic))
+        parts = []
+        for i, (_, end, generic) in enumerate(spans):
+            stop = spans[i + 1][0] if i + 1 < len(spans) else len(stated)
+            dose = re.sub(r"[\s,;/(]*(?:\b(?:or|and)\b)?[\s,;/(]*$", "", stated[end:stop], flags=re.I).strip(" :,;)")
+            if re.search(r"\d", dose):
+                parts.append((generic, dose))
+        if not parts:
+            out.append(drug)
+            continue
+        choice = " or ".join(g for g, _ in parts)
+        for generic, dose in parts:
+            new = drug.model_copy(deep=True)
+            new.drug_name, new.named_as = generic.capitalize(), name
+            if child and str(drug.paediatric_dose or "").strip():
+                new.paediatric_dose = dose
+            else:
+                new.adult_dose = dose
+            if len(parts) > 1:
+                one = f"Written by the model as '{name}': give ONE of {choice}, not both."
+                new.cautions = f"{new.cautions} {one}".strip() if new.cautions else one
+            out.append(new)
+        log.info("Class name '%s' resolved to %s", name, choice)
+    diagnostic.drug_recommendations = out
+
+
+def _strength_categories(drug, req: TriageRequest | None, match: "formulary.Match") -> str:
+    """"40 mg: B; 80 mg: A/KK" when the ends of the stated dose range are
+    stocked as strengths with different prescriber categories, else ""."""
+    found: dict[str, str] = {}
+    for q in dosing.parse(_stated_dose(drug, req)):
+        for amount in dict.fromkeys((q.low, q.high)):
+            if q.per_kg or q.kind != "mass":  # canonical unit: mg
+                continue
+            rx = re.compile(rf"(?<![\d.]){re.escape(f'{amount:g}')}\s*mg\b", re.I)
+            entry = next((e for e in match.entries if rx.search(e.drug_name) and e.prescriber_category), None)
+            if entry is not None:
+                found[f"{amount:g} mg"] = entry.prescriber_category
+    return "; ".join(f"{k}: {v}" for k, v in found.items()) if len(set(found.values())) > 1 else ""
+
+
 def _ground_prescriber_categories(
     diagnostic: DiagnosticSchema, sources: list[RetrievedSource], req: TriageRequest | None = None,
 ) -> None:
@@ -346,6 +413,7 @@ def _ground_prescriber_categories(
     unverified: list[str] = []
     corrected: list[str] = []
     ambiguous: list[str] = []
+    strengths: list[str] = []
 
     for drug in diagnostic.drug_recommendations:
         claimed = str(drug.prescriber_category or "").strip()
@@ -356,7 +424,9 @@ def _ground_prescriber_categories(
         match = _formulary_for(drug, req)
 
         if match is None:
-            if claimed and claimed != UNVERIFIED:
+            if _CLASS_NAME.search(str(drug.drug_name or "")):
+                unverified.append(f"{drug.drug_name} (a drug class, not one drug: name the drug)")
+            elif claimed and claimed != UNVERIFIED:
                 unverified.append(f"{drug.drug_name} (model claimed category {claimed})")
             else:
                 unverified.append(str(drug.drug_name))
@@ -374,6 +444,10 @@ def _ground_prescriber_categories(
             f"Matched to {match.best.drug_name} [{match.citation}]"
             + (f". Route '{drug.route}' selected this formulation." if match.route_matched else "")
         )
+        by_strength = _strength_categories(drug, req, match)
+        if by_strength:
+            strengths.append(f"{drug.drug_name} ({by_strength})")
+            drug.prescriber_category_meaning += f" The category differs by strength - {by_strength}."
         if match.varies:
             ambiguous.append(
                 f"{drug.drug_name}: category differs by formulation "
@@ -399,6 +473,8 @@ def _ground_prescriber_categories(
             + "; ".join(ambiguous)
             + "."
         )
+    if strengths:
+        notes.append("Prescriber category differs across the stated dose range: " + "; ".join(strengths) + ".")
     diagnostic.prescriber_category_warning = " ".join(notes)
     for note in notes:
         log.warning("GROUNDING  %s", note)
@@ -613,7 +689,9 @@ def _gate_drug_indications(
     for drug in diagnostic.drug_recommendations:
         name = str(drug.drug_name or "")
         stated = str((drug.paediatric_dose if paediatric else drug.adult_dose) or drug.adult_dose or "")
-        aliases = _drug_aliases(name)
+        aliases = _drug_aliases(name) | {
+            form for a in _drug_aliases(drug.named_as) if a not in _CLASS_ADJECTIVE
+            for form in (a, a[:-1] if a.endswith("s") else f"{a}s")}
         pattern = _alias_pattern(aliases) if aliases else re.compile(r"(?!)")
         match = formulary.lookup(name, str(drug.route or ""), stated)
         entries = list(match.entries) if match else []
@@ -675,6 +753,18 @@ def _gate_drug_indications(
             log.warning("GROUNDING  %s", n)
 
 
+# 2026-12-22: "enteric-coated aspirin should not be used" alarmed on a plan that
+# ordered soluble aspirin. A sentence about one FORM of a drug is an alarm only
+# for a plan that names that form.
+_FORMULATION = re.compile(
+    r"enteric[- ]?coat\w*|(?:slow|sustained|extended|prolonged|modified|controlled)[- ]release", re.I)
+
+
+def _other_formulation(sentence: str, plan_text: str) -> bool:
+    m = _FORMULATION.search(sentence or "")
+    return bool(m) and not _FORMULATION.search(plan_text or "")
+
+
 def _check_avoid_statements(diagnostic: DiagnosticSchema, req: TriageRequest) -> None:
     """Quote any source sentence that advises against a recommended drug for
     this diagnosis (negatives.py). Warns; never removes.
@@ -693,6 +783,8 @@ def _check_avoid_statements(diagnostic: DiagnosticSchema, req: TriageRequest) ->
         hits = negatives.check(str(drug.drug_name or ""), working, paediatric=paediatric)
         if drug.indication_status == indications.SUPPORTED:
             hits = [h for h in hits if h["matched_in"] == "sentence"]
+        hits = [h for h in hits if not _other_formulation(
+            h["sentence"], f"{drug.drug_name} {drug.adult_dose} {drug.paediatric_dose} {drug.route}")]
         for h in hits:
             title = re.sub(r"\.pdf$", "", h["source"], flags=re.I)
             lines.append(f"{drug.drug_name}: \"{h['sentence'][:260]}\" [{title}, p{h['page']}]")
@@ -706,6 +798,21 @@ def _check_avoid_statements(diagnostic: DiagnosticSchema, req: TriageRequest) ->
 
 def _caution_key(quote: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (quote or "").lower())[:80]
+
+
+# For _state_cautions: a sentence that withholds something in low blood pressure.
+_LOW_BP = re.compile(r"\bhypotens\w*|cardiogenic shock|\bSBP\s*(?:of\s*)?[<\u2264]\s*\d+|"
+                     r"systolic[^.;]{0,20}(?:<|\u2264|below)\s*\d+", re.I)
+_WITHHOLDS = re.compile(r"\bavoid\w*|\bwithh[eo]ld\w*|contra-?indicat\w*|\bshould not\b|\bdo not\b|\bmust not\b|"
+                        r"\bnot recommended\b", re.I)
+# "... to avoid hypotension", "due to the risk of hypotension": low blood
+# pressure as the harm to prevent, not as the state the patient is in.
+_LOW_BP_AS_HARM = re.compile(r"\bavoid\w*\s+(?:[\w-]+,?\s+){0,5}hypotens|risk of (?:\w+\s+)?hypotens|"
+                             r"\bcauses? (?:\w+\s+)?hypotens", re.I)
+# A sentence end, with the superscript reference numbers glued to it
+# ("... is not conclusive.548-550 Morphine should be withheld").
+_SENTENCE_END = re.compile(r"(?<=[a-z)\]%])[.;](?:\s?\d{1,3}(?:\s?[-,\u2013]\s?\d{1,3})*)?\s+(?=[A-Za-z(])|"
+                           r"\s+[\u2022\u25cf]\s+")
 
 
 # What a caution is ABOUT, so two sentences giving the same advice count once.
@@ -725,6 +832,12 @@ _CAUTION_SUBJECT = (
     (re.compile(r"nasogastric", re.I), "nasogastric tube"),
     (re.compile(r"pleural tap|chest drain|intercostal drain", re.I), "pleural drainage"),
     (re.compile(r"antibiotic", re.I), "antibiotics"),
+    (re.compile(r"\bnitrates?\b|glyceryl|nitroglycerin|\bGTN\b", re.I), "nitrate"),
+    (re.compile(r"\bmorphine\b|\bopioids?\b|\bopiates?\b", re.I), "opioid"),
+    (re.compile(r"\bdopamine\b", re.I), "dopamine"),
+    (re.compile(r"(?:beta|\u03b2)[- ]*blocker", re.I), "beta-blocker"),
+    (re.compile(r"\bdiuretics?\b", re.I), "diuretic"),
+    (re.compile(r"\bmetformin\b", re.I), "metformin"),
     (re.compile(r"sodium bicarbonate", re.I), "sodium bicarbonate"),
     # "use of large amount of ns ... hyperchloremic acidosis" and "large
     # volumes of 0. 9 % sodium chloride ... hyperchloraemic acidosis" are one
@@ -772,7 +885,8 @@ def _check_plan_against_cautions(diagnostic: DiagnosticSchema, req: TriageReques
         return
     given: list[tuple[str, str, str]] = []  # (where, text, drug name)
     for d in diagnostic.drug_recommendations:
-        given.append((f"drug {d.drug_name}", f"{d.drug_name} {d.route}", str(d.drug_name or "")))
+        given.append((f"drug {d.drug_name}", f"{d.drug_name} {d.route} {d.adult_dose} {d.paediatric_dose}",
+                      str(d.drug_name or "")))
     for a in diagnostic.immediate_actions:
         if a.origin != "source" and _ADMINISTER.search(a.action or ""):
             given.append((f"action {a.sequence}", str(a.action or ""), ""))
@@ -782,6 +896,8 @@ def _check_plan_against_cautions(diagnostic: DiagnosticSchema, req: TriageReques
         name_rx = _alias_pattern(names) if names else None
         nsaid = bool(_NSAID_NAMES.search(text))
         for it in items:
+            if _other_formulation(it.quote, text):
+                continue
             hit = cards.present(it, text)
             # The drug named in the avoid sentence itself ("... aspirin,
             # ibuprofen or other NSAIDs"), or as a member of the class it names.
@@ -1927,13 +2043,13 @@ def _play_texts(req: TriageRequest, extra: list[str] | tuple[str, ...] = ()) -> 
 _ACTION_QTY_RE = re.compile(
     r"(?P<num>\d+(?:\.\d+)?(?:\s*(?:-|to|–)\s*\d+(?:\.\d+)?)?)\s*"
     r"(?P<unit>(?:ml|mls|millilitres?|l|litres?|liters?|mg|mcg|micrograms?|g|grams?|"
-    r"units?|iu|mmol|meq)\b(?:\s*/\s*(?:kg|hr|hour|h|min|minute|day|24\s*h(?:ours?)?)\b)*)",
+    r"units?|iu|u|mmol|meq)\b(?:\s*/\s*(?:kg|hr|hour|h|min|minute|day|24\s*h(?:ours?)?)\b)*)",
     re.IGNORECASE,
 )
 _NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 _UNIT_BASE = {"mls": "ml", "millilitre": "ml", "millilitres": "ml", "liter": "l", "liters": "l",
               "litre": "l", "litres": "l", "microgram": "mcg", "micrograms": "mcg", "gram": "g",
-              "grams": "g", "units": "unit", "iu": "unit"}
+              "grams": "g", "units": "unit", "iu": "unit", "u": "unit"}
 
 
 def _quantities(text: str) -> set[tuple[str, str, bool]]:
@@ -2058,7 +2174,7 @@ def _check_dose_completeness(
         # "Reassess vitals, CRT, HCT, urine after bolus" was flagged for having
         # no ml/kg (2026-11-16 replay). Neither is a line that only watches.
         ordered = _FLUID_AS_TIME.sub(" ", text)
-        if _OBSERVE_ONLY.match(text):
+        if _OBSERVE_ONLY.match(text) or _BY_ROUTE in text:
             continue
         if _DOSE_REQUIRED_RE.search(ordered) and not dosed(text):
             missing.append(f"action {action.sequence}: {text[:70]}")
@@ -2254,6 +2370,9 @@ def _check_contraindications(
                                 "paediatric_dose", "route", "cautions")))))
 
     found = contraindications.check(_clinical_context(req, diagnostic), items)
+    # What the patient already takes, against the RECORDED state only.
+    home = contraindications.review_home(_patient_state(req), _drop_negated(req.current_medications))
+    found += [replace(f, where="current medication - review before the next dose") for f in home]
     if not found:
         return
 
@@ -2671,9 +2790,11 @@ def _answer_text(diagnostic: DiagnosticSchema) -> str:
          getattr(diagnostic.primary_diagnosis, "reasoning", "") or ""]
         + [f"{a.action} {a.timeframe} {a.source_quote or ''}".rstrip() for a in diagnostic.immediate_actions]
         + [f"{x.test} {x.rationale} {x.source_quote or ''}".rstrip() for x in diagnostic.investigations]
+        # Not a dose given by route: "With fibrinolysis: ..." is a dose line,
+        # not a reperfusion plan.
         + [" ".join(str(getattr(d, f, "") or "") for f in
                     ("drug_name", "indication", "adult_dose", "paediatric_dose",
-                     "route", "cautions"))
+                     "route", "cautions") if not (d.route_doses and f in ("adult_dose", "route")))
            for d in diagnostic.drug_recommendations]
         + [f"{d.condition} {d.discriminating_feature}" for d in diagnostic.differential_diagnoses]
         + [f"{diagnostic.disposition.value} {diagnostic.disposition_justification} {diagnostic.referral_to}"]
@@ -2817,12 +2938,61 @@ def _other_subtype(primary: str, text: str) -> bool:
     return False
 
 
+def _ecg_st(req: TriageRequest) -> str:
+    """"elevation", "depression", "both", or "" when the ECG records neither or
+    an old intake's combined value."""
+    seen = {e.value for e in req.ecg_findings}
+    up, down = mts_table.ECG_ST_ELEVATION in seen, mts_table.ECG_ST_DEPRESSION in seen
+    return "both" if up and down else "elevation" if up else "depression" if down else ""
+
+
+def _plan_orders(diagnostic: DiagnosticSchema) -> str:
+    """What the plan GIVES or DOES: actions and drug names, without its
+    reasoning, cautions or "do not" clauses."""
+    return " \n".join([_drop_negated(str(a.action or "")) for a in diagnostic.immediate_actions]
+                      + [str(d.drug_name or "") for d in diagnostic.drug_recommendations])
+
+
+def _hand_applies(label: str, name: str, req: TriageRequest, primary: str) -> bool:
+    """A priority element puts an ORDER in the plan, so it needs more than a
+    context match: the working diagnosis itself must be the presentation (a
+    STEMI listed only as a differential of aortic dissection must never bring a
+    fibrinolytic), and its `when` must hold on the RECORDED findings or that
+    diagnosis, not on the model's red flags."""
+    el = completeness.element(label, name)
+    if el is None or not el.priority:
+        return True
+    if req.age < config.PAEDIATRIC_AGE_YEARS or not completeness.names(label, primary):
+        return False
+    if el.dose == "fibrinolytic" and _ecg_st(req) == "depression":
+        return False
+    facts = f"{_patient_state(req)} \n{primary}"
+    return not el.when or any(re.search(w, facts, re.I) for w in el.when)
+
+
+def _element_dose(key: str, req: TriageRequest) -> str:
+    """The dose printed beside a priority element: FUKKM's or the guideline
+    table's own figures, worked out for the recorded weight."""
+    if key == "fibrinolytic":
+        return regimens.fibrinolytic(req.weight_kg, req.age)
+    if key == "noradrenaline":
+        match = formulary.lookup("Noradrenaline", "intravenous", "")
+        if match is None or not match.best.dosage:
+            return ""
+        worked = dosing.for_patient(match.best.dosage, req.weight_kg, False, req.age) if req.weight_kg else ""
+        return f"{_clean_quote(match.best.dosage)} [{match.citation}]" + (f" - {worked}" if worked else "")
+    return ""
+
+
 def _gaps(req: TriageRequest, diagnostic: DiagnosticSchema, corpus: dict | None = None
           ) -> tuple[str, list[_Gap]]:
     """The hand-written presentation when one matches (each was tuned on a
     real failure and is tested against its page); otherwise the condition
     card, which exists for every condition the corpus gives management for."""
-    label, hand = completeness.check(_clinical_context(req, diagnostic), _answer_text(diagnostic))
+    label, hand = completeness.check(_clinical_context(req, diagnostic), _answer_text(diagnostic),
+                                     _plan_orders(diagnostic))
+    hand = [g for g in hand if _hand_applies(label, g.element, req,
+                                             str(diagnostic.primary_diagnosis.condition or ""))]
     out = [_Gap(g.presentation, g.element, g.why, g.guideline) for g in hand]
     cs = _cards_for(diagnostic, req)
     if not cs:
@@ -3090,7 +3260,7 @@ def _gap_quote_hit(label: str, gap, corpus: dict, age: float, state: str = "") -
     parts = [p for p in parts if p]
     if not parts:
         return "", "", None
-    patterns = [re.compile(p, re.I) for p in el.present]
+    patterns = [re.compile(p, re.I) for p in (el.evidence or el.present)]
     # Fix 2026-10-03: the CK row quoted Snakebite p99 "Serial blood results
     # every 4 - 6 hours" over s4.5.4 "Creatine kinase: ... Serial monitoring to
     # monitor trend". A sentence that names the test the element is about fits
@@ -3460,6 +3630,17 @@ def _check_finding_consistency(diagnostic: DiagnosticSchema, req: TriageRequest)
                     notes.append(f"the {where} is set aside on the {label} (\"{m.group(0)}\"), which was not "
                                  "recorded - it cannot be excluded on that basis")
                     break
+    primary_dx = str(diagnostic.primary_diagnosis.condition or "")
+    if re.search(r"\bSTEMI\b|(?<!non[- ])\bST[- ]elevation", primary_dx, re.I) and _ecg_st(req) in ("", "depression"):
+        what = ("ST depression only" if _ecg_st(req) == "depression" else
+                "no ST elevation" if req.ecg_findings and mts_table.ECG_ST_ELEVATION_OR_DEPRESSION not in
+                {e.value for e in req.ecg_findings} else
+                "ST elevation OR depression, not which" if req.ecg_findings else "no ECG")
+        notes.append(f"the working diagnosis says ST-elevation MI but the intake records {what} - confirm ST "
+                     "elevation on a 12-lead ECG before any fibrinolytic")
+        if str(getattr(diagnostic.primary_diagnosis.confidence, "value",
+                       diagnostic.primary_diagnosis.confidence)) == "HIGH":
+            diagnostic.primary_diagnosis.confidence = Confidence.MODERATE
     # A differential that names a state the patient is already in ("Cardiogenic
     # shock - presence of hypotension and signs of shock", 2026-10-01) is the
     # patient's condition, not an alternative to exclude.
@@ -3907,9 +4088,11 @@ _ADULT_VOLUME_RE = re.compile(
 _FLUID_DRUG = re.compile(r"sodium chloride|saline|ringer|hartmann|dextrose|crystalloid|isotonic|\bfluids?\b", re.I)
 _FLUID_WORD = re.compile(r"fluid|isotonic|crystalloid|saline|ringer|hartmann|\bns\b|\blr\b", re.I)
 
+# "U" is how the ACS guideline writes units ("60U/kg bolus"): without it no
+# heparin sentence there counted as a dose, and FUKKM alone verified the drug.
 _DOSE_IN_TEXT = re.compile(
     r"\d+(?:[.,]\d+)?\s*(?:-|–|to)?\s*\d*(?:[.,]\d+)?\s*"
-    r"(?:mcg|microgram|mg|g|ml|units?|iu)\b(?:\s*/\s*kg)?", re.IGNORECASE)
+    r"(?:mcg|microgram|mg|g|ml|units?|iu|u)\b(?:\s*/\s*kg)?", re.IGNORECASE)
 
 
 def _cpg_dose_sentence(drug_name: str, chunks: list[Retrieved], stated: str = "",
@@ -4023,8 +4206,59 @@ def _sentence(text: str) -> str:
     return t if t.endswith((".", "...", "?", "!")) else t + "."
 
 
+def _governing_chunks(cs: list, corpus: dict | None, req: TriageRequest, in_play: set[str],
+                      wanted: re.Pattern) -> list[Retrieved]:
+    """Passages of the working diagnosis's OWN guidelines (its card's documents)
+    that match `wanted` - whether or not retrieval brought them. Same filters as
+    the prompt: population, no reference lists, no chapter on another condition."""
+    titles = {d.lower() for c in cs for d in c.documents}
+    if not corpus or not titles:
+        return []
+    out = []
+    for cid, text, meta in zip(corpus["ids"], corpus["docs"], corpus["metas"]):
+        if (str(meta.get("cpg_title", "")).lower() not in titles
+                or meta.get("doc_type") not in config.CLINICAL_DOC_TYPES
+                or meta.get("status", "active") != "active"
+                or not wanted.search(text or "") or not population.allowed(meta, req.age)
+                or distill.is_bibliography(text) or topic.judge(meta, text, in_play).status == topic.OFF):
+            continue
+        out.append(Retrieved(chunk_id=cid, text=text, metadata=meta))
+    return out
+
+
+def _governing_dose(drug_name: str, stated: str, purpose: str, cs: list, corpus: dict | None,
+                    req: TriageRequest, in_play: set[str]) -> tuple[str, str, bool]:
+    """(sentence, where, supports the stated dose) from the governing guideline.
+
+    2026-12-22: heparin was "verified" by FUKKM alone because the page of the ACS
+    guideline that doses it had not been retrieved. A missing page is a fact
+    about retrieval, not about KKM, so it is looked for before a verdict. A
+    sentence that supports the stated dose is preferred: a guideline prints
+    loading and maintenance doses, and one of them disagreeing is not news."""
+    aliases = _drug_aliases(drug_name)
+    if not aliases:
+        return "", "", False
+    paediatric = req.age < config.PAEDIATRIC_AGE_YEARS
+    first: tuple[str, str] | None = None
+    for chunk in _governing_chunks(cs, corpus, req, in_play, _alias_pattern(aliases)):
+        text, where = _cpg_dose_sentence(drug_name, [chunk], purpose, paediatric, req.age, _intake_text(req),
+                                         bool(req.pregnant))
+        if not text:
+            continue
+        clause = _drug_clause(text, drug_name) or text
+        # The clause must hold a figure of the same kind: "Reversal of
+        # unfractionated heparin ... protamine 1.0 mg" is not a heparin dose.
+        if not {q.kind for q in dosing.parse(clause)} & {q.kind for q in dosing.parse(stated)}:
+            continue
+        if (dosing.check(stated, [(where, clause)], req.weight_kg, paediatric, age=req.age).status == dosing.VERIFIED
+                and not dosing.outside(stated, clause, req.weight_kg, paediatric, req.age)):
+            return text, where, True
+        first = first or (text, where)
+    return (*first, False) if first else ("", "", False)
+
+
 def _check_dosing(
-    diagnostic: DiagnosticSchema, req: TriageRequest, chunks: list[Retrieved]
+    diagnostic: DiagnosticSchema, req: TriageRequest, chunks: list[Retrieved], corpus: dict | None = None
 ) -> None:
     """Attach the AUTHORITATIVE dose text to every drug and cross-check the
     stated dose against it.
@@ -4043,6 +4277,8 @@ def _check_dosing(
     working = indications.concepts(primary) if primary.lower() not in _NO_DIAGNOSIS else set()
     patient_text = _intake_text(req)
     below_alarms: list[str] = []
+    disagree: list[str] = []
+    in_play = _treatment_play(diagnostic, req) if corpus and cs else set()
 
     def for_working(text: str) -> bool:
         return bool(working) and bool(indications.mentions(working, text, symmetric=True))
@@ -4051,6 +4287,14 @@ def _check_dosing(
         stated = _stated_dose(drug, req)
 
         match = _formulary_for(drug, req)
+        if drug.route_doses:
+            # Already the guideline's own figures, one per treatment route.
+            drug.dose_verdict = dosing.ROUTE_DEPENDENT
+            drug.dose_verdict_detail = ("The guideline's dose depends on the treatment route. Each line above is "
+                                        "quoted below with its page. It outranks the formulary's general dose.")
+            if match:
+                drug.dose_source_fukkm = f"{_clean_quote(match.best.dosage)}  [{match.citation}]"
+            continue
         sources: list[tuple[str, str]] = []
         # FUKKM dose lines numbered for the working diagnosis's indication
         # (2026-12-04: enoxaparin's prophylaxis line "matched" an ACS).
@@ -4087,6 +4331,24 @@ def _check_dosing(
             if hit is not None and not dosing.population_mismatch(hit.quote, req.age, patient_text,
                                                                   bool(req.pregnant)):
                 cpg_text, cpg_ref = hit.quote, hit.where
+        # Rates are often written in the frequency field ("15-25 units/kg/hr").
+        ordered = f"{stated}; {drug.frequency}" if drug.frequency else stated
+
+        def differs(text: str) -> str:
+            return dosing.outside(ordered, _drug_clause(text, str(drug.drug_name or "")) or text,
+                                  req.weight_kg, paediatric, req.age) if text else ""
+
+        # No guideline dose among the passages read, or one the stated dose does
+        # not fit: look through the governing guideline itself. `searched` text
+        # can withhold VERIFIED but raises no red alarm - it is the nearest dose
+        # sentence, not necessarily the one for this step of treatment.
+        searched = False
+        if stated and in_play and (not cpg_text or (differs(cpg_text) and not dosing.above(
+                stated, cpg_text, req.weight_kg, paediatric, req.age))):
+            text, where, supports = _governing_dose(str(drug.drug_name or ""), ordered, purpose, cs, corpus, req,
+                                                    in_play)
+            if text and (supports or not cpg_text):
+                cpg_text, cpg_ref, searched = text, where, True
         if cpg_text:
             sources.append((cpg_ref or "CPG", cpg_text))
             drug.dose_source_cpg = f"{cpg_text}  [{cpg_ref}]"
@@ -4107,7 +4369,7 @@ def _check_dosing(
         problems: list[tuple[str, str]] = []
         if verdict.status in (dosing.EXCEEDS_MAXIMUM, dosing.DIFFERS_FROM_SOURCE):
             problems.append((verdict.status, verdict.detail))
-        if cpg_text:
+        if cpg_text and not searched:
             over = dosing.above(stated, cpg_text, req.weight_kg, paediatric, req.age)
             if over:
                 problems.append((dosing.EXCEEDS_GUIDELINE,
@@ -4116,7 +4378,8 @@ def _check_dosing(
         # BELOW the dose for this condition: only against a source specific to
         # it (the guideline sentence, the FUKKM line for this indication).
         if not any(st == dosing.EXCEEDS_GUIDELINE for st, _ in problems):
-            candidates = [(_drug_clause(cpg_text, str(drug.drug_name or "")), cpg_ref or "CPG")] + [
+            candidates = [("" if searched else _drug_clause(cpg_text, str(drug.drug_name or "")),
+                           cpg_ref or "CPG")] + [
                 (t, lab) for lab, t in list(specific.items())[:1]]
             for raw, ref in candidates:
                 if not raw:
@@ -4136,9 +4399,26 @@ def _check_dosing(
             # The "below" sentence says it better than the generic "not within".
             problems = [(st, t) for st, t in problems if st != dosing.DIFFERS_FROM_SOURCE
                         or t.startswith("Frequency")]
+        # One source supporting the dose is not enough when the other gives a
+        # different one: `dosing.check` returns VERIFIED on the first match.
+        if verdict.status == dosing.VERIFIED and not problems:
+            clash = differs(cpg_text) if verdict.matched_source.startswith("FUKKM ") else ""
+            if clash:
+                problems.append((dosing.SOURCES_DISAGREE,
+                                 f"The guideline for this condition does not give this dose: {clash} [{cpg_ref}]: "
+                                 f"\"{_clip(cpg_text, 260)}\". The guideline outranks the formulary's general range"))
+            fukkm_used = [(lab, raw) for lab, raw in sources if lab.startswith("FUKKM ")
+                          and (lab == verdict.matched_source or not verdict.matched_source.startswith("FUKKM "))]
+            for lab, raw in fukkm_used:
+                limit = dosing.over_stated_maximum(ordered, raw, req.weight_kg)
+                if limit:
+                    problems.append((dosing.SOURCES_DISAGREE,
+                                     f"The top of the stated range passes a maximum printed in {lab}: "
+                                     f"\"{_clip(_clean_quote(limit), 330)}\""))
+                    break
         if problems:
             rank = [dosing.EXCEEDS_GUIDELINE, dosing.EXCEEDS_MAXIMUM, dosing.BELOW_CONDITION_DOSE,
-                    dosing.DIFFERS_FROM_SOURCE]
+                    dosing.SOURCES_DISAGREE, dosing.DIFFERS_FROM_SOURCE]
             worst = min((s for s, _ in problems), key=rank.index)
             # A verified AMOUNT stays named, so the reader sees which part is wrong.
             prefix = f"Amount matches {verdict.matched_source}; " if verdict.status == dosing.VERIFIED else ""
@@ -4166,7 +4446,8 @@ def _check_dosing(
         # condition-specific regimen in the guideline ("100 - 1000 ml IV, as
         # needed" for rhabdomyolysis, whose CHAMP regimen is litres per hour).
         nums = set(re.findall(r"\d+(?:\.\d+)?", stated))
-        if match and cpg_text and nums and drug.dose_verdict != dosing.EXCEEDS_GUIDELINE:
+        if match and cpg_text and nums and drug.dose_verdict not in (dosing.EXCEEDS_GUIDELINE,
+                                                                    dosing.SOURCES_DISAGREE):
             in_fukkm = nums <= set(re.findall(r"\d+(?:\.\d+)?", match.best.dosage or ""))
             in_cpg = bool(nums & set(re.findall(r"\d+(?:\.\d+)?", cpg_text)))
             if in_fukkm and not in_cpg:
@@ -4184,6 +4465,8 @@ def _check_dosing(
             alarms.append(f"{drug.drug_name}: {verdict.detail}")
         elif verdict.status == dosing.BELOW_CONDITION_DOSE:
             below_alarms.append(f"{drug.drug_name}: {verdict.detail}")
+        elif verdict.status == dosing.SOURCES_DISAGREE:
+            disagree.append(f"{drug.drug_name}: {verdict.detail}")
         elif verdict.status != dosing.VERIFIED:
             unverified.append(f"{drug.drug_name} ({verdict.status.replace('_', ' ').lower()})")
 
@@ -4192,6 +4475,9 @@ def _check_dosing(
         notes.append(_sentence("DOSE ABOVE ITS SOURCE - " + "; ".join(a.rstrip(". ") for a in alarms)))
     if below_alarms:
         notes.append(_sentence("DOSE BELOW THIS CONDITION'S DOSE - " + "; ".join(a.rstrip(". ") for a in below_alarms)))
+    if disagree:
+        notes.append(_sentence("KKM SOURCES DISAGREE ON THE DOSE, SO IT IS NOT VERIFIED - "
+                               + "; ".join(a.rstrip(". ") for a in disagree)))
     if regimen:
         notes.append(_sentence("DOSE IS THE GENERAL RANGE, NOT THIS CONDITION'S REGIMEN - "
                                + "; ".join(r.rstrip(". ") for r in regimen)))
@@ -4213,106 +4499,104 @@ def _check_dosing(
             log.warning("GROUNDING  %s", n)
 
 
-# Drugs whose too-low dose is replaced, not only flagged, with what the KKM source
-# says about the patients the replacement does not fit. Add a drug only after
-# reading its sources: the gates below were written for this one.
-_CORRECTABLE = {
-    "enoxaparin": "If CrCl is below 30 ml/min the dose is 1 mg/kg ONCE daily "
-                  "[Management of Acute Coronary Syndromes p30].",
-}
-_RENAL_CONCERN = re.compile(r"\brenal|kidney|\bnephr|\baki\b|\bckd\b|\besrf\b|dialysis|creatinine", re.I)
 _PROPHYLAXIS = re.compile(r"prophyla|prevent|\bvte\b|\bdvt\b", re.I)
-_NOT_SUBCUTANEOUS = re.compile(r"\biv\b|i\.v|intraven|bolus|infusion|loading", re.I)
+_BY_ROUTE = "dose by treatment route - see the drug list"
+# A quantity in an order, with the words that carry on from it: "5000 units IV
+# bolus followed by 15-25 units/kg/hr", "78 mg SC every 12 hours".
+_ORDER_QTY = re.compile(
+    r"\d[\d,]*(?:\.\d+)?(?:\s*(?:-|to|\u2013)\s*\d[\d,]*(?:\.\d+)?)?\s*"
+    r"(?:mg|mcg|micrograms?|g|units?|iu|u)\b(?:\s*(?:/|per)\s*(?:kg|hr|hour|h|min|minute|day|dose)\b)*"
+    r"(?:\s*(?:once|twice)\s+(?:daily|a\s+day)|\s*(?:od|bd|bid|daily)\b|\s*every\s+\d+\s*(?:hours?|h)\b)?", re.I)
 
 
-def _correct_condition_dose(diagnostic: DiagnosticSchema, req: TriageRequest) -> str:
-    """Replace a prophylaxis dose given for an acute coronary syndrome with the
-    formulary's dose for that indication. Returns the note to show, or "".
+def _acs_routes(req: TriageRequest, diagnosis: str) -> tuple[str, ...]:
+    """The treatment routes still open for this ACS, from the recorded ECG. With
+    neither ST elevation nor depression recorded as such, all of them."""
+    st = _ecg_st(req)
+    if st in ("elevation", "both"):
+        return regimens.PCI, regimens.LYSIS
+    if st == "depression" or re.search(r"\bNSTEMI\b|\bNSTE[- ]?ACS\b|non[- ]ST|unstable angina", diagnosis, re.I):
+        return regimens.PCI, regimens.MEDICAL
+    return regimens.PCI, regimens.LYSIS, regimens.MEDICAL
 
-    2026-12-22: Qwen3.5-9B wrote enoxaparin 40 mg once daily in every chest pain
-    report. _check_dosing flagged it, but the plan still said 40 mg. FUKKM 566
-    line iii gives 1 mg/kg every 12 hours.
 
-    Corrected only when the source leaves one answer: one per-kg dose with one
-    interval for this indication, and one plain subcutaneous dose from the model.
-    Left as written, and still flagged by _check_dosing, for anyone the ACS CPG
-    doses differently or whose risk is higher: aged 75 or over, any renal
-    concern, pregnant, already anticoagulated - and over 100 kg, where the first
-    doses may be capped. The replaced dose stays visible (dose_corrected_from)."""
-    for drug in diagnostic.drug_recommendations:
-        drug.dose_corrected_from = ""
+def _hide_order_quantity(text: str, drug_name: str) -> str:
+    """`text` with this drug's own quantities replaced by a pointer to the drug
+    list. Only from the drug's name to the next drug: "enoxaparin 40 mg and
+    atorvastatin 40 mg" keeps the statin's."""
+    aliases = _drug_aliases(drug_name)
+    own = _alias_pattern(aliases).search(text) if aliases else None
+    if own is None:
+        return text
+    start, clause = own.start(), _drug_clause(text, drug_name)
+    if not clause:
+        return text
+    found = list(_ORDER_QTY.finditer(clause))
+    if found:
+        name = own.group(0)
+        tail = clause[found[-1].end():]
+        clause = f"{name} ({_BY_ROUTE}){tail if tail[:1] in ('', ' ', ',', '.', ';', ')') else ' ' + tail}"
+    # "Give 5000 units of heparin": the quantity stands before the name.
+    head = re.sub(_ORDER_QTY.pattern + r"\s*(?:iv|sc|bolus|\s)*(?:of\s+)?$", "", text[:start], flags=re.I)
+    if head != text[:start] and not found:
+        clause = f"{own.group(0)} ({_BY_ROUTE}){clause[len(own.group(0)):]}"
+    return head + clause + text[start + len(_drug_clause(text, drug_name)):]
+
+
+def _apply_route_doses(diagnostic: DiagnosticSchema, req: TriageRequest) -> str:
+    """Replace the model's dose of a drug the guideline doses by TREATMENT ROUTE
+    with every route's dose (regimens.py), worked out for this weight. Returns
+    the note to show, or "".
+
+    2026-12-22, a shocked STEMI: heparin at FUKKM's 15-25 units/kg/hr and
+    enoxaparin 78 mg SC every 12 hours were both DOSE VERIFIED, and neither was
+    the ACS guideline's dose for PCI or for fibrinolysis. An earlier version of
+    this function corrected 40 mg to 1 mg/kg from FUKKM alone, and so replaced
+    one wrong dose with another. The model's dose stays visible in
+    dose_corrected_from; the clinician picks the route."""
     primary = str(diagnostic.primary_diagnosis.condition or "").strip()
-    if (primary.lower() in _NO_DIAGNOSIS or not req.weight_kg or req.weight_kg > 100
-            or not config.PAEDIATRIC_AGE_YEARS <= req.age < 75 or req.pregnant):
-        return ""
-    patient = focus.strip_negated(_intake_text(req))
-    if (_RENAL_CONCERN.search(patient) or re.search(r"anticoagul", patient, re.I)
-            or any(re.search(p, patient, re.I) for p in contraindications.ANTICOAGULANTS)):
-        return ""
-    working = indications.concepts(primary)
-    notes: list[str] = []
     for drug in diagnostic.drug_recommendations:
-        name = next((n for n in _CORRECTABLE if n in str(drug.drug_name or "").lower()), "")
+        drug.route_doses, drug.dose_corrected_from = [], ""
+    if req.age < config.PAEDIATRIC_AGE_YEARS or primary.lower() in _NO_DIAGNOSIS:
+        return ""
+    routes = _acs_routes(req, primary)
+    done: list[str] = []
+    for drug in diagnostic.drug_recommendations:
+        name = str(drug.drug_name or "")
+        rows = regimens.rows_for(name, primary, routes, req.age, req.egfr)
+        if not rows or _PROPHYLAXIS.search(str(drug.indication or "")):
+            continue
         written = str(drug.adult_dose or "").strip()
-        given = f"{written} {drug.route or ''} {drug.frequency or ''}"
-        if not name or _PROPHYLAXIS.search(str(drug.indication or "")) or _NOT_SUBCUTANEOUS.search(given):
-            continue
-        stated = dosing.parse(written)
-        match = _formulary_for(drug, req)
-        if match is None or len(stated) != 1 or stated[0].per_kg or stated[0].low != stated[0].high:
-            continue
-        lines: dict[str, str] = {}
-        for e in match.entries:
-            text, _ = dosing.segment_for_indication(
-                e.indication, e.dosage, lambda t: bool(indications.mentions(working, t, symmetric=True)))
-            if text:
-                lines.setdefault(text, f"FUKKM {e.fukkm_no}")
-        if len(lines) != 1:
-            continue
-        (text, ref), = lines.items()
-        source = dosing.parse(text)
-        every = re.findall(r"every\s+\d+\s*hours?", text, re.I)
-        if (len(source) != 1 or not source[0].per_kg or source[0].low != source[0].high or len(every) != 1
-                or not dosing.below(written, text, req.weight_kg, False, req.age)):
-            continue
-        worked = dosing.for_patient(text, req.weight_kg, False, req.age)
-        if not worked:
-            continue
-        amount, interval = worked.split(" (")[0], every[0].lower()
-        old = f"{stated[0].low:g}"
-        before = written if not drug.frequency or drug.frequency.lower() in written.lower() \
-            else f"{written}, {drug.frequency}"
-        drug.dose_corrected_from = before
-        drug.adult_dose, drug.frequency = worked, interval.capitalize()
-        caution = (("Renal function is not recorded: check it before giving. " if req.egfr is None else "")
-                   + _CORRECTABLE[name])
-        drug.cautions = f"{drug.cautions} {caution}".strip() if drug.cautions else caution
-
-        # The same order written as an action. Only a dose directly after the
-        # drug's own name: "enoxaparin and atorvastatin 40 mg" must not change.
-        order = re.compile(
-            rf"(\b{name}(?:\s+sodium)?(?:\s+(?:sc|s/c|subcutaneous(?:ly)?|injection))?\s*[(:]?\s*)"
-            rf"{re.escape(old)}\s*mg\b(?!\s*/)(\s*(?:sc|s/c|subcutaneous(?:ly)?)\b)?"
-            r"(?:\s*(?:once\s+(?:daily|a\s+day)|daily|od|every\s+24\s*hours?)\b)?", re.I)
-        unclear = []
+        if drug.frequency and drug.frequency.lower() not in written.lower():
+            written = f"{written}, {drug.frequency}".strip(", ")
+        drug.dose_corrected_from = written
+        drug.route_doses = [RouteDose(route=regimens.route_label(r), dose=regimens.dose_text(r, req.weight_kg),
+                                      quote=r.quote, where=f"{r.title} p{r.page}", note=r.note) for r in rows]
+        # The whole answer in the dose field too: every reader of the report
+        # (the export, the reviewer model) sees the routes, not a pointer.
+        drug.adult_dose = " | ".join(f"{d.route}: {d.dose}" for d in drug.route_doses)
+        drug.route = drug.frequency = "As stated for each treatment route"
+        cautions = []
+        if req.egfr is None and any(r.renal is not None for r in rows):
+            cautions.append("Renal function is not recorded: check it before choosing a dose.")
+        if "enoxaparin" in name.lower() and (req.weight_kg or 0) > 100:
+            cautions.append("Over 100 kg: the guideline prints no maximum enoxaparin dose - confirm the amount "
+                            "with cardiology or pharmacy.")
+        if req.pregnant:
+            cautions.append("Pregnant: these figures are not from a pregnancy guideline.")
+        drug.cautions = " ".join(x for x in [str(drug.cautions or "").strip(), *cautions] if x)
         for a in diagnostic.immediate_actions:
-            if a.origin == "source" or name not in str(a.action or "").lower():
-                continue
-            a.action = order.sub(rf"\g<1>{amount}\g<2> {interval}", a.action)
-            if re.search(rf"(?<![\d.]){re.escape(old)}\s*mg\b", a.action, re.I):
-                unclear.append(str(a.sequence))
-        others = [str(d.drug_name) for d in diagnostic.drug_recommendations
-                  if d is not drug and re.search(r"heparin|fondaparinux", str(d.drug_name or ""), re.I)]
-        note = (f"DOSE CORRECTED - {drug.drug_name}: the model wrote '{before}'. Replaced with {amount} {interval}, "
-                f"the formulary's dose for this indication: \"{_clip(text, 120)}\" x {req.weight_kg:g} kg [{ref}]. "
-                f"{caution}")
-        if others:
-            note += f" {', '.join(others)} is also listed: give one anticoagulant, not both."
-        if unclear:
-            note += f" Action {', '.join(unclear)} still mentions {old} mg: check which drug it belongs to."
-        notes.append(note)
-        log.warning("GROUNDING  %s", note)
-    return " ".join(notes)
+            if a.origin != "source":
+                a.action = _hide_order_quantity(str(a.action or ""), name)
+        done.append(name)
+    if not done:
+        return ""
+    note = (f"DOSE DEPENDS ON THE TREATMENT ROUTE - {', '.join(done)}: the guideline gives a different dose for "
+            f"each route, so the model's single dose was replaced by one line per route. Choose the route first.")
+    if len(done) > 1:
+        note += f" {' and '.join(done)} are alternatives: give ONE anticoagulant, not both."
+    log.warning("GROUNDING  %s", note)
+    return note
 
 
 def _segment(raw: str, paediatric: bool, age: float | None) -> str:
@@ -6022,6 +6306,7 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         topical = _topical(chunks, off_topic)
         # Enforced in code, not asked for in the prompt.
         _enforce_mts_level(diagnostic, req)
+        _split_class_names(diagnostic, req)
         _gate_drug_indications(diagnostic, req, topical)
         _ground_prescriber_categories(diagnostic, sources, req)
         _check_drug_indications(diagnostic, chunks, self._corpus)
@@ -6029,14 +6314,14 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         _check_plan_against_cautions(diagnostic, req)
         _ground_action_quantities(diagnostic, topical)
         # After the line above, which removes figures no passage states: a dose
-        # worked out for this weight is one. Before the checks, which then judge
-        # the corrected dose. The next call overwrites the warning field, so the
-        # note is added afterwards.
-        corrected = _correct_condition_dose(diagnostic, req)
+        # worked out for this weight is one. Before the checks, which skip a drug
+        # dosed by route. The next call overwrites the warning field, so the note
+        # is added afterwards.
+        by_route = _apply_route_doses(diagnostic, req)
         _check_dose_completeness(diagnostic, req)
-        _check_dosing(diagnostic, req, topical)
-        if corrected:
-            diagnostic.dose_completeness_warning = f"{corrected} {diagnostic.dose_completeness_warning}".strip()
+        _check_dosing(diagnostic, req, topical, self._corpus)
+        if by_route:
+            diagnostic.dose_completeness_warning = f"{by_route} {diagnostic.dose_completeness_warning}".strip()
         _check_route_suitability(diagnostic, req)
         _check_contraindications(diagnostic, req)
         _gate_set_aside_actions(diagnostic, req)
@@ -6156,9 +6441,10 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         diagnosis (complications.Caution), quoted verbatim and cited - only
         from documents whose title is about the condition; KKM before non-KKM,
         a given passage before the rest of the index."""
+        from_state = self._state_cautions(req, diagnostic, chunks, sources)
         prof = complications.profile_for(str(diagnostic.primary_diagnosis.condition or ""))
         if prof is None or not prof.cautions:
-            return self._card_cautions(req, diagnostic, chunks, sources)
+            return from_state + self._card_cautions(req, diagnostic, chunks, sources)
         intake = focus.strip_negated(_intake_text(req))
         corpus, bib = self._corpus, self._bibliography_ids
         given_ids = {c.chunk_id for c in chunks}
@@ -6209,7 +6495,53 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         # 2026-11-15: a hand profile's cautions never replace the condition
         # card's - both are KKM "do not" statements, and the card's are the
         # only ones for most conditions. Duplicates are skipped there.
-        return added + self._card_cautions(req, diagnostic, chunks, sources)
+        return from_state + added + self._card_cautions(req, diagnostic, chunks, sources)
+
+    def _state_cautions(self, req: TriageRequest, diagnostic: DiagnosticSchema,
+                        chunks: list[Retrieved], sources: list[RetrievedSource], limit: int = 4) -> int:
+        """For a hypotensive patient with ANY condition: the sentences of that
+        condition's own guideline that withhold a medicine in low blood pressure,
+        one per medicine, verbatim with the page.
+
+        2026-12-22: a shocked STEMI's report carried none of "Morphine should be
+        withheld in the presence of hypotension" (p125), "nitrates avoid if sbp
+        <= 90" (p128) or "dopamine should be avoided" (p128). The card held some
+        of them, below its cap; the state decides what matters first."""
+        if "hypotension" not in _patient_state(req):
+            return 0
+        added = 0
+        try:
+            cs = _cards_for(diagnostic, req)
+            in_play = _treatment_play(diagnostic, req)
+            covered = [_caution_subjects_text(c.quote) for c in diagnostic.source_cautions]
+            for chunk in _governing_chunks(cs, self._corpus, req, in_play, _LOW_BP):
+                if chunk.chunk_id in self._bibliography_ids:
+                    continue
+                flat = re.sub(r"\s+", " ", _clean_quote(chunk.text))
+                for sent in _SENTENCE_END.split(flat):
+                    sent = sent.strip()
+                    if added >= limit:
+                        return added
+                    if (not 25 <= len(sent) <= 320 or not _WITHHOLDS.search(sent) or not _LOW_BP.search(sent)
+                            or _LOW_BP_AS_HARM.search(sent) or distill.is_citation(sent)):
+                        continue
+                    subjects = _caution_subjects_text(sent)
+                    if not subjects or any(subjects <= c for c in covered):
+                        continue
+                    sid = next((f"S{i}" for i, c in enumerate(chunks, start=1) if c.chunk_id == chunk.chunk_id), "")
+                    if not sid:
+                        _, new = self._context([chunk], start=len(chunks) + 1)
+                        chunks.append(chunk)
+                        sources.extend(new)
+                        sid = new[0].source_id
+                    diagnostic.source_cautions.append(SourceCaution(
+                        label=f"Low blood pressure: {', '.join(sorted(subjects))}", quote=sent.rstrip(" .") + ".",
+                        source_id=f"[{sid}]", external=chunk.metadata.get("doc_type") == config.DOC_TYPE_EXTERNAL))
+                    covered.append(subjects)
+                    added += 1
+        except Exception as exc:  # a caution must never cost the report
+            log.warning("State cautions skipped (%s).", exc)
+        return added
 
     def _anchor_complications(self, req: TriageRequest, diagnostic: DiagnosticSchema,
                               chunks: list[Retrieved], sources: list[RetrievedSource]) -> int:
@@ -6504,7 +6836,12 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         # Within a rank, the broadest item first: "Reassess vitals, CRT, HCT,
         # urine after bolus" covers "HCT before and after each bolus" and
         # "Hourly urine output", so one slot answers three (2026-11-16).
+        def priority(g: _Gap) -> "completeness.Element | None":
+            el = completeness.element(label, g.element) if g.item is None else None
+            return el if el is not None and el.priority else None
+
         gaps = sorted(gaps, key=lambda g: (
+            priority(g) is None,
             bool(_IF_WORD.search(f"{g.element} {g.item.quote if g.item is not None else ''}")),
             order.get(g.item.element, 2) if g.item is not None
             else (2 if self._INVESTIGATION_ELEMENT.search(g.element) else 0),
@@ -6520,7 +6857,8 @@ shown are placeholders illustrating the type - they are NOT recommendations.
             # seven additions on 2026-10-01 turned a resuscitation plan into a
             # list of algorithm lines. Separate caps since 2026-11-16, when
             # three actions left the dengue combo test and blood gas unadded.
-            if n_actions >= config.QUOTED_GAP_MAX and n_tests >= config.QUOTED_GAP_TESTS_MAX:
+            first = priority(gap)
+            if first is None and n_actions >= config.QUOTED_GAP_MAX and n_tests >= config.QUOTED_GAP_TESTS_MAX:
                 break
             if re.search(r"\badmi", gap.element, re.I):
                 continue
@@ -6553,7 +6891,8 @@ shown are placeholders illustrating the type - they are NOT recommendations.
                        else bool(self._INVESTIGATION_ELEMENT.search(gap.element)))
             # An action needs a sentence that says to DO something; a heading
             # ("TIMI RISK SCORE FOR UA/NSTEMI") is not one. A test list may be.
-            if not is_test and not (_INSTRUCTION.search(quote) or _DOSE_IN_TEXT.search(quote)):
+            # A priority element's sentence was chosen by its own `evidence`.
+            if not is_test and first is None and not (_INSTRUCTION.search(quote) or _DOSE_IN_TEXT.search(quote)):
                 continue
             # Fix 2026-10-03: "Serial CK and bloods" was appended beside the
             # model's "Creatine kinase (CK)" row; D1 then merged the two, so the
@@ -6579,14 +6918,15 @@ shown are placeholders illustrating the type - they are NOT recommendations.
                 added.append(f"investigation: {gap.element} [{sid}]")
                 n_tests += 1
             else:
-                if n_actions >= config.QUOTED_GAP_MAX:
+                if first is None and n_actions >= config.QUOTED_GAP_MAX:
                     continue
                 seq += 1
+                dose = _element_dose(first.dose, req) if first is not None and first.dose else ""
                 diagnostic.immediate_actions.append(ImmediateAction(
-                    sequence=seq, action=gap.element, timeframe="",
+                    sequence=seq, action=f"{gap.element}. Dose: {dose}." if dose else gap.element, timeframe="",
                     source_id=f"[{sid}]", origin="source", source_quote=quote, source_where=where))
                 added.append(f"action: {gap.element} [{sid}]")
-                n_actions += 1
+                n_actions += first is None  # a priority element takes no slot from the rest
                 plan_qty.append(_quantities(quote))
             plan_text += f" \n{gap.element} {quote}"
         if trace:

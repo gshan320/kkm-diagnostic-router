@@ -83,6 +83,9 @@ export type EcgFinding =
   | "frequent_ectopics"
   | "blocks_or_sinus_pauses"
   | "tall_tented_t_waves"
+  | "st_elevation"
+  | "st_depression"
+  /** Saved intakes only: the form offers the two above. */
   | "st_elevations_or_depressions"
   | "wide_complex_tachycardia"
   | "narrow_complex_tachycardia_over_150";
@@ -241,6 +244,14 @@ export interface Investigation {
   source_where?: string;
 }
 
+export interface RouteDose {
+  route: string;
+  dose: string;
+  quote: string;
+  where: string;
+  note?: string;
+}
+
 export interface DrugRecommendation {
   drug_name: string;
   indication: string;
@@ -253,7 +264,8 @@ export interface DrugRecommendation {
   prescriber_category_meaning: string;
   cautions: string;
   source_id: string;
-  /** Server-set. VERIFIED / EXCEEDS_MAXIMUM / EXCEEDS_GUIDELINE_DOSE / BELOW_CONDITION_DOSE / DIFFERS_FROM_SOURCE / NOT_COMPARABLE. */
+  /** Server-set. VERIFIED / EXCEEDS_MAXIMUM / EXCEEDS_GUIDELINE_DOSE / BELOW_CONDITION_DOSE /
+   *  SOURCES_DISAGREE / ROUTE_DEPENDENT / DIFFERS_FROM_SOURCE / NOT_COMPARABLE. */
   dose_verdict?: string | null;
   dose_verdict_detail?: string;
   /** Authoritative dose text, quoted VERBATIM from FUKKM / the CPG. */
@@ -264,8 +276,14 @@ export interface DrugRecommendation {
    *  ceiling and reference. Arithmetic on the quoted text only. */
   dose_for_patient?: string;
   /** Server-set. The dose the model wrote, when the server replaced it with the
-   *  formulary's dose for this indication. */
+   *  guideline's dose for each treatment route. */
   dose_corrected_from?: string;
+  /** Server-set. One row per treatment route (PCI, fibrinolysis, neither) for a
+   *  drug whose guideline dose depends on it, worked out for this weight. */
+  route_doses?: RouteDose[];
+  /** Server-set. The drug class the model wrote, when the server resolved it to
+   *  the drugs its own dose text names. */
+  named_as?: string;
   /** Server-set. True only when the drug is named in the excerpt cited for THIS
    *  patient. Presence elsewhere in the guideline is deliberately not enough. */
   indication_supported?: boolean | null;

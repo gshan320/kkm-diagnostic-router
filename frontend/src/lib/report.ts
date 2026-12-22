@@ -442,6 +442,8 @@ const DOSE_LABEL: Record<string, [string, string]> = {
   EXCEEDS_MAXIMUM: ["dose-bad", "EXCEEDS STATED MAXIMUM"],
   EXCEEDS_GUIDELINE_DOSE: ["dose-bad", "ABOVE GUIDELINE DOSE"],
   BELOW_CONDITION_DOSE: ["dose-bad", "BELOW THIS CONDITION'S DOSE"],
+  SOURCES_DISAGREE: ["dose-warn", "KKM SOURCES DISAGREE"],
+  ROUTE_DEPENDENT: ["dose-warn", "CHOOSE BY TREATMENT ROUTE"],
   DIFFERS_FROM_SOURCE: ["dose-warn", "DIFFERS FROM SOURCE"],
   NOT_COMPARABLE: ["dose-grey", "DOSE NOT VERIFIED"],
 };
@@ -452,13 +454,24 @@ const DOSE_LABEL: Record<string, [string, string]> = {
  *  page. Kept to at most two short lines per drug to stay reviewable. */
 function doseSources(drug: DrugRecommendation): string {
   const verdict = drug.dose_verdict ?? "";
-  const [cls, label] = DOSE_LABEL[verdict] ?? ["", ""];
+  // One source is not two: heparin was "verified" for a STEMI by the formulary's
+  // general line while the guideline's own dose had not been found.
+  const [cls, label] =
+    verdict === "VERIFIED" && !drug.dose_source_cpg?.trim()
+      ? ["dose-grey", "MATCHES FORMULARY ONLY"]
+      : (DOSE_LABEL[verdict] ?? ["", ""]);
   const badge = label
     ? `<span class="chip ${cls}">${esc(label)}</span>`
     : "";
   const lines: string[] = [];
   if (drug.dose_corrected_from?.trim())
     lines.push(`<div class="src"><span class="chip dose-warn">DOSE CORRECTED BY THE APP</span> The model wrote: ${esc(drug.dose_corrected_from)}</div>`);
+  for (const row of drug.route_doses ?? [])
+    lines.push(
+      `<div class="src"><strong>${esc(row.route)}:</strong> ${esc(row.dose)}<br><span class="muted">&ldquo;${esc(row.quote)}&rdquo; [${esc(row.where)}]</span>${
+        row.note ? ` ${esc(row.note)}` : ""
+      }</div>`,
+    );
   if (drug.dose_source_fukkm?.trim())
     lines.push(`<div class="src"><em>Formulary:</em> ${esc(drug.dose_source_fukkm)}</div>`);
   if (drug.dose_source_cpg?.trim())
@@ -505,7 +518,7 @@ function drugsBlock(result: TriageResponse): string {
       const rows: Array<[string, string]> = [
         ["Indication", drug.indication],
         ["Indication check", indicationLine(drug)],
-        ["Adult dose", drug.adult_dose],
+        ["Adult dose", drug.route_doses?.length ? "By treatment route, listed below" : drug.adult_dose],
         ["Paediatric dose", drug.paediatric_dose],
         ["Route", drug.route],
         ["Frequency", drug.frequency],

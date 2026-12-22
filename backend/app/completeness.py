@@ -33,6 +33,15 @@ class Element:
     present: tuple[str, ...]        # evidence in the output that it WAS addressed
     why: str
     when: tuple[str, ...] = ()      # required only if the context matches
+    # Looked for in the ACTIONS and drug names only. "Preferred if fibrinolysis
+    # is used", in clopidogrel's caution, is not a fibrinolysis plan (2026-12-22).
+    ordered: bool = False
+    # Words that find the guideline sentence, where `present` is too broad.
+    evidence: tuple[str, ...] = ()
+    # Added before every other gap and outside the cap on additions.
+    priority: bool = False
+    # Dose the server appends from a table: a key of rag_engine._element_dose.
+    dose: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,6 +91,24 @@ PRESENTATIONS: tuple[Presentation, ...] = (
                     "Inferior infarction commonly causes AV block; a rate of under 50 with "
                     "shock needs a rate strategy.",
                     when=(r"\bbradycardia\b", r"\bAV block")),
+            Element("Noradrenaline infusion if still hypotensive",
+                    (r"noradrenaline", r"norepinephrine"),
+                    "The guideline's first-choice agent in cardiogenic shock; fluid only if the "
+                    "patient is volume depleted.",
+                    when=(r"\bhypotension\b", r"cardiogenic shock"),
+                    ordered=True, priority=True, dose="noradrenaline",
+                    evidence=(r"noradrenaline\s*-?\s*is the inotrope of choice",
+                              r"titrated until the sbp is more than",
+                              r"noradrenaline should be the agent of first choice")),
+            # Not for an ECG recorded as ST depression alone (rag_engine._hand_applies).
+            Element("Fibrinolysis, if ST elevation is confirmed and PCI cannot be done within 120 minutes",
+                    (r"fibrinolysi", r"fibrinolytic", r"thrombolysi", r"tenecteplase", r"streptokinase",
+                     r"alteplase", r"pharmaco-?\s*invasive"),
+                    "Without a fallback the plan has no reperfusion where PCI is out of reach.",
+                    when=(r"\bSTEMI\b", r"(?<!non[- ])\bST[- ]elevation\b"),
+                    ordered=True, priority=True, dose="fibrinolytic",
+                    evidence=(r"primary PCI cannot be performed within 2 hours",
+                              r"time delay to primary PCI is > ?120")),
         ),
     ),
     Presentation(
@@ -563,8 +590,9 @@ _COMPILED = tuple(
 )
 
 
-def check(context: str, answer: str) -> tuple[str, list[Gap]]:
-    """`context` is the patient picture, `answer` is everything the model wrote.
+def check(context: str, answer: str, orders: str | None = None) -> tuple[str, list[Gap]]:
+    """`context` is the patient picture, `answer` is everything the model wrote,
+    `orders` only its actions and drug names (for elements marked `ordered`).
 
     Returns the presentation label matched (empty when none) and the gaps. Only
     the FIRST matching presentation is used: reporting the union across several
@@ -579,11 +607,18 @@ def check(context: str, answer: str) -> tuple[str, list[Gap]]:
         for element, present, when in elements:
             if when and not any(p.search(ctx) for p in when):
                 continue  # not required for this patient
-            if any(p.search(ans) for p in present):
+            if any(p.search(orders if element.ordered and orders is not None else ans) for p in present):
                 continue  # addressed
             gaps.append(Gap(pres.label, element.name, element.why, pres.guideline))
         return pres.label, gaps
     return "", []
+
+
+def names(presentation_label: str, text: str) -> bool:
+    """`text` (a working diagnosis) is itself this presentation - not merely a
+    patient whose differentials mention it."""
+    return any(p.label == presentation_label and any(rx.search(text or "") for rx in match)
+               for p, match, _ in _COMPILED)
 
 
 def element(presentation_label: str, element_name: str) -> Element | None:

@@ -85,8 +85,11 @@ if ts.exists():
     in_ts = set(re.findall(r'value:\s*"([a-z0-9_]+)"', ts.read_text()))
     py = {m.value for enum in ALL_ENUMS for m in enum}
     py |= {m.value for m in PregnancyStatus} | {m.value for m in Facility}
+    # Accepted for intakes saved before the split, no longer offered.
+    legacy = {EcgFinding.ST_ELEVATION_OR_DEPRESSION.value}
     check("every backend modifier value is offered by the frontend form",
-          py <= in_ts, f"missing from modifiers.ts: {sorted(py - in_ts)}")
+          py - legacy <= in_ts, f"missing from modifiers.ts: {sorted(py - legacy - in_ts)}")
+    check("the combined ST value is no longer offered", not legacy & in_ts)
     check("the frontend offers no value the backend would reject",
           in_ts <= py, f"unknown to the backend: {sorted(in_ts - py)}")
 else:  # pragma: no cover
@@ -184,7 +187,9 @@ CELLS = [
     # ECG - page 7 INITIAL TESTS
     (dict(ecg_findings=[EcgFinding.WIDE_COMPLEX_TACHY]), 2, "Wide Complex Tachycardia"),
     (dict(ecg_findings=[EcgFinding.NARROW_COMPLEX_TACHY_OVER_150]), 2, "Narrow Complex Tachycardia > 150"),
-    (dict(ecg_findings=[EcgFinding.ST_ELEVATION_OR_DEPRESSION]), 2, "ST elevations or depressions"),
+    (dict(ecg_findings=[EcgFinding.ST_ELEVATION]), 2, "ST elevations or depressions (elevation)"),
+    (dict(ecg_findings=[EcgFinding.ST_DEPRESSION]), 2, "ST elevations or depressions (depression)"),
+    (dict(ecg_findings=[EcgFinding.ST_ELEVATION_OR_DEPRESSION]), 2, "ST elevations or depressions (old intakes)"),
     (dict(ecg_findings=[EcgFinding.AF_OVER_100]), 3, "Atrial Fibrillation > 100"),
     (dict(ecg_findings=[EcgFinding.FREQUENT_ECTOPICS]), 3, "Frequent ectopics"),
     (dict(ecg_findings=[EcgFinding.BLOCK_OR_PAUSE]), 3, "Blocks / Sinus Pauses"),
@@ -210,7 +215,7 @@ print("   from the flattened text layer, which prints each column in turn.")
 # "ST elevations or depressions" sits at x=131 on page 7 - the LEVEL 2 column,
 # beside "Bradycardia < 40" - not with the Level 3 group it was listed under.
 check("ST elevation is Level 2, not the Level 3 it was recorded as",
-      level(ecg_findings=[EcgFinding.ST_ELEVATION_OR_DEPRESSION]) == 2)
+      level(ecg_findings=[EcgFinding.ST_ELEVATION]) == 2)
 check("  and AF > 100, from the same old bundle, really is Level 3",
       level(ecg_findings=[EcgFinding.AF_OVER_100]) == 3)
 check("  the correction is on the deviation record",

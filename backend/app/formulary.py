@@ -290,6 +290,12 @@ _DOSE_STRENGTH = re.compile(
     r"(\d+(?:[.,]\d+)?)\s*(mcg|microgram|mg|g|ml|units?|iu)\b", re.IGNORECASE)
 
 
+# The lower end of a range names a strength too: "40-80 mg" matched only the
+# 80 mg tablet, whose prescriber category is not the 40 mg tablet's.
+_RANGE_LOW = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(?:-|\u2013|to)\s*\d+(?:[.,]\d+)?\s*(mcg|microgram|mg|g|ml|units?|iu)\b", re.IGNORECASE)
+
+
 def _strength_bonus(dose: str, entry: Entry) -> int:
     """Prefer the formulation whose strength the prescription actually names.
 
@@ -301,7 +307,7 @@ def _strength_bonus(dose: str, entry: Entry) -> int:
     if not dose:
         return 0
     name = entry.drug_name.lower()
-    for m in _DOSE_STRENGTH.finditer(dose):
+    for m in (*_RANGE_LOW.finditer(dose), *_DOSE_STRENGTH.finditer(dose)):
         num, unit = m.group(1).replace(",", "."), m.group(2).lower()
         if "." in num:
             num = num.rstrip("0").rstrip(".")

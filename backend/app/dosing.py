@@ -383,6 +383,10 @@ def above(model_dose: str, source_text: str, weight_kg: float | None, paediatric
 
 
 BELOW_CONDITION_DOSE = "BELOW_CONDITION_DOSE"
+# FUKKM supports the stated dose and the guideline does not, or the reverse.
+SOURCES_DISAGREE = "SOURCES_DISAGREE"
+# The guideline gives one dose per treatment route (regimens.py).
+ROUTE_DEPENDENT = "ROUTE_DEPENDENT"
 _RATE = re.compile(r"/\s*(?:min|minute|h|hr|hour)s?\b|per\s*(?:min|minute|hour)\b|infusion", re.IGNORECASE)
 
 
@@ -423,6 +427,94 @@ def below(model_dose: str, source_text: str, weight_kg: float | None, paediatric
         if floor > 0 and w.high < floor * (1 - margin):
             return (f"{want.text} is below the {_amount(floor, floor, w.kind)} this source gives"
                     + (f" for {weight_kg:g} kg" if weight_kg and any(q.per_kg for q in src) else ""))
+    return ""
+
+
+_RATE_AFTER = re.compile(r"\s*(?:/|per)\s*(?:min|minute|h|hr|hour)s?\b", re.IGNORECASE)
+_RATE_BEFORE = re.compile(r"\binfusion(?:\s+of|\s+at)?\W*$|\binfusion\b[^.;]{0,30}\bmax(?:imum)?(?:\s+of)?\W*$",
+                          re.IGNORECASE)
+
+
+def _placed(text: str) -> list[tuple[Quantity, bool, bool]]:
+    """(quantity, is a rate, is a per-day total) for every quantity."""
+    out, used = [], []
+    for q in parse(text):
+        # The same figure can be printed twice ("5000 units ... 5000 units/h"):
+        # each quantity takes the first place no other has taken.
+        at = text.find(q.text)
+        while at >= 0 and any(at < e and at + len(q.text) > s for s, e in used):
+            at = text.find(q.text, at + 1)
+        if at >= 0:
+            used.append((at, at + len(q.text)))
+        after = text[at + len(q.text): at + len(q.text) + 16] if at >= 0 else ""
+        before = text[max(0, at - 60):at] if at >= 0 else ""
+        out.append((q, bool(_RATE_AFTER.match(after) or _RATE_BEFORE.search(before)),
+                    bool(_PER_DAY_AFTER.match(after))))
+    return out
+
+
+def outside(stated: str, source_text: str, weight_kg: float | None, paediatric: bool,
+            age: float | None = None, margin: float = 0.10) -> str:
+    """The first stated amount or infusion rate that this source covers and does
+    NOT support, or "". Amounts are compared with amounts and rates with rates,
+    after the source's own maximum.
+
+    2026-12-22: heparin "5000 units, then 15-25 units/kg/hr" was VERIFIED from
+    FUKKM while the ACS guideline gives 60 U/kg (maximum 4000 U), then 12 U/kg/h
+    (maximum 1000 U/h). Reading only the amount, and only FUKKM, missed both."""
+    text, specific = segment_for_cohort(mend_decimals(source_text), paediatric)
+    if specific and not text.strip():
+        return ""
+    if paediatric:
+        text, laddered = segment_for_age(text, age)
+        if laddered and not text:
+            return ""
+    source = [(q.absolute(weight_kg), rate) for q, rate, daily in _placed(text) if not daily]
+    source = [(q, rate) for q, rate in source if q is not None]
+    for want, rate, daily in _placed(mend_decimals(stated)):
+        w = want.absolute(weight_kg)
+        if w is None or daily or want.is_max:
+            continue
+        same = [q for q, r in source if q.kind == w.kind and r == rate]
+        ceiling = min((q.high for q in same if q.is_max), default=None)
+        ranges = [(q.low, q.high) if ceiling is None else (min(q.low, ceiling), min(q.high, ceiling))
+                  for q in same if not q.is_max]
+        if not ranges:
+            continue
+        # Overlap is agreement: FUKKM's 15-25 units/kg/h for a venous thrombosis
+        # and a guideline's "starting at 20" are one regimen. Past a printed
+        # maximum is not, whatever the lower end does.
+        overlap = any(w.low <= hi * (1 + margin) and lo * (1 - margin) <= w.high for lo, hi in ranges)
+        if not overlap or (ceiling is not None and w.high > ceiling * (1 + margin)):
+            gives = " or ".join(dict.fromkeys(_amount(lo, hi, w.kind) for lo, hi in ranges))
+            per = " per hour or minute as written" if rate else ""
+            return (f"{want.text}" + (f" ({_amount(w.low, w.high, w.kind)} for {weight_kg:g} kg)"
+                                      if want.per_kg and weight_kg else "")
+                    + f" against {gives}{per}")
+    return ""
+
+
+def over_stated_maximum(stated: str, source_text: str, weight_kg: float | None) -> str:
+    """The stated maximum in `source_text` that the TOP of the stated range
+    passes, or "". `check` alarms only when the whole range is above it:
+    rosuvastatin 20-40 mg passed beside FUKKM's "Patient of Asian origin ... the
+    maximum dose should be 20 mg daily" (2026-12-22)."""
+    text = mend_decimals(source_text)
+    tops = [(m, _canon(_num(m.group(1)), m.group(2)), _kind(m.group(2))) for m in _MAX.finditer(text)
+            if not _RATE_AFTER.match(text[m.end():])]
+    for want, rate, _ in _placed(mend_decimals(stated)):
+        w = want.absolute(weight_kg)
+        if w is None or rate or want.is_max:
+            continue
+        for m, ceiling, kind in tops:
+            if kind == w.kind and w.high > ceiling * 1.02:
+                # The clause it is printed in: a formulary line runs on for
+                # hundreds of characters before its ceiling.
+                begin = max(text.rfind(sep, 0, m.start()) for sep in (". ", "; ", ": ")) + 1
+                if begin < m.start() - 260:
+                    begin = text.find(" ", m.start() - 260)
+                end = text.find(". ", m.end())
+                return text[begin:min(end if end > 0 else len(text), m.end() + 60)].strip()
     return ""
 
 
@@ -544,6 +636,8 @@ _CAP_TEXT = re.compile(
     r"(?:not more than|no more than|maximum(?: of)?|max\.?|up to|not exceeding)\s*\d+\s*(?:(?:-|–|to)\s*\d+\s*)?"
     r"(?:times|doses)(?:\s*(?:a|per|in|/)\s*(?:day|24\s*h(?:ours?|rs?)?))?", re.I)
 _PER_DOSE_AFTER = re.compile(r"\s*/\s*dose\b|\s*per\s*dose\b", re.I)
+_PER_MINUTE_AFTER = re.compile(r"\s*(?:/|per)\s*min(?:ute)?s?\b", re.I)
+_PER_HOUR_AFTER = re.compile(r"\s*(?:/|per)\s*(?:h|hr|hour)s?\b", re.I)
 _PER_DAY_AFTER = re.compile(r"\s*/\s*day\b|\s*per\s*day\b|\s*daily\b|\s*/\s*24\s*h|\s*in\s*24\s*h|\s*a\s*day\b", re.I)
 
 
@@ -575,11 +669,20 @@ def for_patient(source_text: str, weight_kg: float | None, paediatric: bool, age
     if not per:
         return ""
     q = per[0]
-    amount = _amount(q.low * weight_kg, q.high * weight_kg, q.kind)
     at = text.find(q.text)
+    # A maximum printed right after the per-kg dose applies to it: 60 U/kg at
+    # 78 kg is 4680 units, but "(maximum of 4000 U)" makes it 4000.
+    low, high, capped = q.low * weight_kg, q.high * weight_kg, ""
+    top = next((m for m in parse(text) if m.is_max and m.kind == q.kind
+                and 0 <= text.find(m.text, at + len(q.text)) - at - len(q.text) <= 40), None) if at >= 0 else None
+    if top is not None and high > top.high:
+        low, high, capped = min(low, top.high), top.high, f", maximum {top.text}"
+    amount = _amount(low, high, q.kind)
     after = text[at + len(q.text): at + len(q.text) + 16] if at >= 0 else ""
-    basis = " per dose" if _PER_DOSE_AFTER.match(after) else " per day" if _PER_DAY_AFTER.match(after) else ""
-    out = f"{amount}{basis} ({q.text} x {weight_kg:g} kg)"
+    basis = (" per dose" if _PER_DOSE_AFTER.match(after) else " per day" if _PER_DAY_AFTER.match(after)
+             else " per minute" if _PER_MINUTE_AFTER.match(after)
+             else " per hour" if _PER_HOUR_AFTER.match(after) else "")
+    out = f"{amount}{basis} ({q.text} x {weight_kg:g} kg{capped})"
     ceiling = _CAP_TEXT.search(text)
     if ceiling:
         out += f", {ceiling.group(0).strip()}"

@@ -172,6 +172,9 @@ class EcgFinding(str, Enum):
     FREQUENT_ECTOPICS = _mts.ECG_FREQUENT_ECTOPICS
     BLOCK_OR_PAUSE = _mts.ECG_BLOCK_OR_PAUSE
     TALL_TENTED_T = _mts.ECG_TALL_TENTED_T
+    ST_ELEVATION = _mts.ECG_ST_ELEVATION
+    ST_DEPRESSION = _mts.ECG_ST_DEPRESSION
+    # Saved intakes only; the form offers the two above.
     ST_ELEVATION_OR_DEPRESSION = _mts.ECG_ST_ELEVATION_OR_DEPRESSION
     WIDE_COMPLEX_TACHY = _mts.ECG_WIDE_COMPLEX_TACHY
     NARROW_COMPLEX_TACHY_OVER_150 = _mts.ECG_NARROW_COMPLEX_TACHY_OVER_150
@@ -349,9 +352,15 @@ _MODIFIER_PROSE: dict[str, str] = {
     _mts.ECG_BLOCK_OR_PAUSE: "ECG shows heart block or sinus pauses",
     _mts.ECG_TALL_TENTED_T:
         "ECG shows tall tented T waves, suggesting hyperkalaemia",
+    _mts.ECG_ST_ELEVATION:
+        "ECG shows ST elevation - acute coronary syndrome, STEMI",
+    # "ST elevation" with a space must not appear here: rules look for it.
+    _mts.ECG_ST_DEPRESSION:
+        "ECG shows ST depression - acute coronary syndrome, NSTEMI or "
+        "unstable angina (NSTE-ACS)",
     _mts.ECG_ST_ELEVATION_OR_DEPRESSION:
-        "ECG shows ST elevation or ST depression - acute coronary syndrome, "
-        "STEMI or NSTEMI",
+        "ECG shows ST elevation or ST depression (not recorded which) - acute "
+        "coronary syndrome, STEMI or NSTEMI",
     _mts.ECG_WIDE_COMPLEX_TACHY:
         "ECG shows a wide complex tachycardia (ventricular tachycardia until "
         "proven otherwise)",
@@ -426,6 +435,9 @@ _MODIFIER_PROSE: dict[str, str] = {
 # Rewording only the matching copy keeps the report readable AND the regex
 # honest. Anything absent from this map matches on its display text.
 _MATCHING_PROSE: dict[str, str] = {
+    # "minimal or no active bleeding" contains "active bleeding": choosing the
+    # reassuring option raised the bleeding rule against aspirin (2026-12-22).
+    _mts.BLEEDING_NONE: "no bleeding seen",
     _mts.BLEEDING_SUSPECTED_INTERNAL:
         "suspected internal bleeding - intra-abdominal, ruptured ectopic, "
         "abdominal aortic aneurysm, vascular injury or compartment syndrome",
@@ -749,6 +761,16 @@ class Investigation(_LLMOut):
     source_where: str = Field(default="")
 
 
+class RouteDose(BaseModel):
+    """Server-set (regimens.py). One dose of a drug whose dose depends on the
+    treatment route - PCI, fibrinolysis, neither - worked out for this weight."""
+    route: str
+    dose: str
+    quote: str
+    where: str
+    note: str = ""
+
+
 class DrugRecommendation(_LLMOut):
     drug_name: str = Field(default="Unspecified Drug")
     indication: str = Field(default="")
@@ -763,7 +785,8 @@ class DrugRecommendation(_LLMOut):
         default=None,
         description=(
             "Server-set: VERIFIED / EXCEEDS_MAXIMUM / EXCEEDS_GUIDELINE_DOSE / "
-            "DIFFERS_FROM_SOURCE / NOT_COMPARABLE. Never model-authored."
+            "DIFFERS_FROM_SOURCE / SOURCES_DISAGREE / ROUTE_DEPENDENT / "
+            "NOT_COMPARABLE. Never model-authored."
         ),
     )
     dose_verdict_detail: str = Field(default="")
@@ -788,9 +811,18 @@ class DrugRecommendation(_LLMOut):
         default="",
         description=(
             "Server-set, never model-authored: the dose the model wrote, when the "
-            "server replaced it with the formulary's dose for this indication "
-            "(rag_engine._correct_condition_dose)."
+            "server replaced it with the guideline's dose for each treatment route "
+            "(rag_engine._apply_route_doses)."
         ),
+    )
+    named_as: str = Field(
+        default="",
+        description="Server-set. The drug CLASS the model wrote, when the server resolved it to the "
+                    "drugs its own dose text names (rag_engine._split_class_names).",
+    )
+    route_doses: List[RouteDose] = Field(
+        default_factory=list,
+        description="Server-set, never model-authored: one row per treatment route (regimens.py).",
     )
     indication_supported: bool | None = Field(
         default=None,

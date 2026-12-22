@@ -532,7 +532,12 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                     <p className="mt-1 text-xs text-slate-500">{drug.indication}</p>
                     <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                       {[
-                        ["Adult dose", drug.adult_dose],
+                        [
+                          "Adult dose",
+                          drug.route_doses?.length
+                            ? "By treatment route, listed below"
+                            : drug.adult_dose,
+                        ],
                         ["Paediatric dose", drug.paediatric_dose],
                         ["Route", drug.route],
                         ["Frequency", drug.frequency],
@@ -563,25 +568,33 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                         {drug.dose_verdict && (
                           <span
                             className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                              drug.dose_verdict === "VERIFIED"
+                              drug.dose_verdict === "VERIFIED" && drug.dose_source_cpg
                                 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
                                 : drug.dose_verdict === "EXCEEDS_MAXIMUM" ||
                                     drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE" ||
                                     drug.dose_verdict === "BELOW_CONDITION_DOSE"
                                   ? "bg-rose-600 text-white"
-                                  : drug.dose_verdict === "DIFFERS_FROM_SOURCE"
+                                  : drug.dose_verdict === "DIFFERS_FROM_SOURCE" ||
+                                      drug.dose_verdict === "SOURCES_DISAGREE" ||
+                                      drug.dose_verdict === "ROUTE_DEPENDENT"
                                     ? "bg-amber-300 text-amber-950"
                                     : "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300"
                             }`}
                           >
                             {drug.dose_verdict === "VERIFIED"
-                              ? "DOSE VERIFIED"
+                              ? drug.dose_source_cpg
+                                ? "DOSE VERIFIED"
+                                : "MATCHES FORMULARY ONLY"
                               : drug.dose_verdict === "EXCEEDS_MAXIMUM"
                                 ? "EXCEEDS STATED MAXIMUM"
                                 : drug.dose_verdict === "EXCEEDS_GUIDELINE_DOSE"
                                 ? "ABOVE GUIDELINE DOSE"
                                 : drug.dose_verdict === "BELOW_CONDITION_DOSE"
                                 ? "BELOW THIS CONDITION'S DOSE"
+                                : drug.dose_verdict === "SOURCES_DISAGREE"
+                                ? "KKM SOURCES DISAGREE"
+                                : drug.dose_verdict === "ROUTE_DEPENDENT"
+                                ? "CHOOSE BY TREATMENT ROUTE"
                                 : drug.dose_verdict === "DIFFERS_FROM_SOURCE"
                                   ? "DIFFERS FROM SOURCE"
                                   : "DOSE NOT VERIFIED"}
@@ -595,6 +608,21 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                             The model wrote: {drug.dose_corrected_from}
                           </p>
                         )}
+                        {drug.route_doses?.map((row) => (
+                          <div
+                            key={row.route}
+                            className="mt-1.5 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <p>
+                              <span className="font-semibold">{row.route}: </span>
+                              {row.dose}
+                            </p>
+                            <p className="text-slate-500 dark:text-slate-400">
+                              &ldquo;{row.quote}&rdquo; [{row.where}]
+                              {row.note ? ` ${row.note}` : ""}
+                            </p>
+                          </div>
+                        ))}
                         {drug.dose_source_fukkm && (
                           <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
                             <span className="font-semibold text-slate-500">Formulary: </span>

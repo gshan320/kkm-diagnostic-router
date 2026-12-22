@@ -41,6 +41,9 @@ class Rule:
     severity: str               # "ABSOLUTE" | "CAUTION"
     reason: str
     unless: tuple[str, ...] = ()  # context that legitimately permits it
+    # Also tested against the medicines the patient ALREADY takes: an acute
+    # state (low BP, shock, bleeding, AKI) that makes the next dose harmful.
+    review_home: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,12 @@ QUINOLONES = (r"\bciprofloxacin", r"\blevofloxacin", r"\bmoxifloxacin", r"\boflo
 SEDATIVES = (r"\bmorphine", r"\bmidazolam", r"\bdiazepam", r"\bfentanyl", r"\bpethidine",
              r"\blorazepam", r"\bpropofol", r"\bopioid", r"\bsedati")
 RATE_LIMITING_CCB = (r"\bverapamil", r"\bdiltiazem")
+VASODILATING_CCB = (r"\bamlodipine", r"\bnifedipine", r"\bfelodipine", r"\blercanidipine", r"\bnicardipine")
+OTHER_ANTIHYPERTENSIVES = (r"\bhydralazine", r"\bprazosin", r"\bterazosin", r"\bdoxazosin", r"\bmethyldopa",
+                           r"\bminoxidil", r"thiazide", r"\bindapamide", r"\bsacubitril")
+# A bare "eGFR" fired on every recorded value, "eGFR 90" included. An eGFR of
+# 30-59 is stated to the rules as "renal impairment" (schemas.modifier_lines).
+_LOW_EGFR = r"\beGFR\s*(?:of|is|:|=|<)?\s*[1-5]?\d(?:\.\d+)?(?![\d.])"
 
 
 RULES: tuple[Rule, ...] = (
@@ -104,13 +113,25 @@ RULES: tuple[Rule, ...] = (
     Rule("nitrate_in_hypotension", NITRATES,
          (r"\bhypotension\b", r"\bcardiogenic shock", r"\bshocked\b", r"systolic below"),
          "ABSOLUTE",
-         "Nitrates lower blood pressure further in an already hypotensive patient."),
+         "Nitrates lower blood pressure further in an already hypotensive patient.", review_home=True),
+    Rule("antihypertensive_in_hypotension",
+         ACE_ARB + VASODILATING_CCB + RATE_LIMITING_CCB + OTHER_ANTIHYPERTENSIVES,
+         (r"\bhypotension\b", r"\bcardiogenic shock", r"\bshocked\b", r"systolic below"),
+         "ABSOLUTE",
+         "Blood-pressure-lowering medicine in an already hypotensive patient deepens the "
+         "hypotension.", review_home=True),
+    Rule("opioid_in_hypotension", (r"\bmorphine", r"\bpethidine"),
+         (r"\bhypotension\b", r"\bcardiogenic shock", r"\bshocked\b", r"systolic below"),
+         "CAUTION",
+         "Morphine and pethidine release histamine and lower blood pressure further. The ACS "
+         "guideline (p125) withholds morphine at a systolic of 90 mmHg or below, and p95 "
+         "lists titrated fentanyl when hypotension is a concern."),
     Rule("beta_blocker_in_shock_or_bradycardia", BETA_BLOCKERS,
          (r"cardiogenic shock", r"\bhypotension\b", r"\bbradycardia\b", r"\bAV block",
           r"acute heart failure", r"pulmonary o?edema", r"decompensated"),
          "ABSOLUTE",
          "Beta-blockade worsens cardiogenic shock, bradycardia and acute decompensated "
-         "heart failure by further reducing rate and contractility."),
+         "heart failure by further reducing rate and contractility.", review_home=True),
     Rule("beta_blocker_in_obstructive_airway_disease", BETA_BLOCKERS,
          (r"\basthma\b", r"bronchospasm", r"\bwheez", r"\bCOPD\b", r"chronic obstructive"),
          "CAUTION",
@@ -128,7 +149,8 @@ RULES: tuple[Rule, ...] = (
          (r"active bleeding", r"\bhaemorrhag", r"\bhemorrhag", r"\bmelaena", r"\bmelena",
           r"haematemesis", r"\bGI bleed", r"gastrointestinal bleed", r"variceal"),
          "ABSOLUTE",
-         "Antiplatelet, anticoagulant and thrombolytic therapy all worsen active bleeding."),
+         "Antiplatelet, anticoagulant and thrombolytic therapy all worsen active bleeding.",
+         review_home=True),
     Rule("thrombolysis_when_haemorrhage_possible", THROMBOLYTICS,
          (r"intracerebral haemorrhage", r"\bICH\b", r"haemorrhagic stroke", r"subarachnoid",
           r"head injury", r"head trauma", r"recent surgery", r"\bwarfarin", r"\bINR\b"),
@@ -167,17 +189,18 @@ RULES: tuple[Rule, ...] = (
 
     # --------------------------------------------------------------------- renal
     Rule("metformin_in_renal_impairment_or_shock", (r"\bmetformin",),
-         (r"renal impairment", r"\bCKD\b", r"chronic kidney", r"\beGFR\b", r"\bcreatinine",
+         (r"renal impairment", r"\bCKD\b", r"chronic kidney", _LOW_EGFR, r"\bcreatinine",
           r"acute kidney", r"\bAKI\b", r"\bdialysis", r"\bshock\b", r"\bsepsis", r"contrast"),
          "ABSOLUTE",
          "Metformin accumulates when renal clearance falls or perfusion drops, causing "
-         "lactic acidosis. Withhold in shock, sepsis, AKI and before contrast."),
+         "lactic acidosis. Withhold in shock, sepsis, AKI and before contrast.",
+         review_home=True),
     Rule("nsaid_in_renal_impairment", NSAIDS,
-         (r"renal impairment", r"\bCKD\b", r"chronic kidney", r"\beGFR\b", r"acute kidney",
+         (r"renal impairment", r"\bCKD\b", r"chronic kidney", _LOW_EGFR, r"acute kidney",
           r"\bAKI\b", r"\bhypotension\b", r"dehydrat", r"\bshock\b"),
          "ABSOLUTE",
          "NSAIDs reduce renal perfusion and precipitate acute-on-chronic kidney injury, "
-         "especially in hypovolaemia or hypotension."),
+         "especially in hypovolaemia or hypotension.", review_home=True),
     Rule("potassium_sparing_in_renal_impairment",
          (r"\bspironolactone", r"\bamiloride", r"potassium chloride", r"\bKCl\b") + ACE_ARB,
          (r"hyperkalaem", r"hyperkalem", r"\bCKD\b", r"chronic kidney", r"acute kidney"),
@@ -268,6 +291,29 @@ def stated_allergies(text: str) -> list[str]:
             token = token.strip(" .;:")
             if len(token) > 3 and token.lower() not in _ALLERGY_STOP:
                 out.append(token)
+    return out
+
+
+def review_home(state: str, medicines: str) -> list[Finding]:
+    """Medicines the patient already takes that this ACUTE state makes harmful.
+
+    2026-12-22: a shocked patient's metformin and amlodipine were typed into
+    the form and no line of the report mentioned either. `state` must be the
+    recorded findings, never the model's words. One finding per medicine and
+    rule; the caller reports them as something to review, not as orders."""
+    out: list[Finding] = []
+    for rule, drugs, when, unless in _COMPILED:
+        if not rule.review_home or (unless and any(p.search(state) for p in unless)):
+            continue
+        trig = next((m.group(0) for p in when if (m := p.search(state))), None)
+        if not trig:
+            continue
+        for p in drugs:
+            for m in p.finditer(medicines or ""):
+                word = re.match(r"[A-Za-z-]+(?: [A-Za-z]+)?", medicines[m.start():])
+                name = m.group(0) if " " in m.group(0) else (word.group(0).split()[0] if word else m.group(0))
+                if all((f.rule, f.item.lower()) != (rule.name, name.lower()) for f in out):
+                    out.append(Finding(rule.name, "CAUTION", "current medication", name, trig.strip(), rule.reason))
     return out
 
 

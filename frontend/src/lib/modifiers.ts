@@ -71,7 +71,8 @@ export const ECG: Option<EcgFinding>[] = [
   { value: "frequent_ectopics", label: "Frequent ectopics", hint: "p7 L3" },
   { value: "blocks_or_sinus_pauses", label: "Block or sinus pause", hint: "p7 L3" },
   { value: "tall_tented_t_waves", label: "Tall tented T waves", hint: "p7 L3" },
-  { value: "st_elevations_or_depressions", label: "ST elevation or depression", hint: "p7 L2" },
+  { value: "st_elevation", label: "ST elevation", hint: "p7 L2" },
+  { value: "st_depression", label: "ST depression", hint: "p7 L2" },
   { value: "wide_complex_tachycardia", label: "Wide complex tachycardia", hint: "p7 L2" },
   { value: "narrow_complex_tachycardia_over_150", label: "Narrow complex tachycardia > 150", hint: "p7 L2" },
 ];
@@ -152,6 +153,8 @@ export const FACILITY: Option<Facility>[] = [
 /** Every option in one lookup, for rendering a saved intake in the report. */
 export const LABELS: Record<string, string> = Object.fromEntries(
   [
+    // Saved intakes from before the two ECG options were separated.
+    { value: "st_elevations_or_depressions" as string, label: "ST elevation or depression" },
     ...APPEARANCE, ...BREATHING, ...PERFUSION, ...BLEEDING, ...ECG,
     ...FEVER_HISTORY, ...COMORBIDITIES, ...PAEDIATRIC_SIGNS, ...ARRIVAL,
     ...EXPOSURE, ...BEHAVIOURAL, ...PREGNANCY, ...FACILITY,
