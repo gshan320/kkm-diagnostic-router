@@ -263,6 +263,9 @@ export interface DrugRecommendation {
    *  per-kg dose worked out for this patient's weight, with its frequency
    *  ceiling and reference. Arithmetic on the quoted text only. */
   dose_for_patient?: string;
+  /** Server-set. The dose the model wrote, when the server replaced it with the
+   *  formulary's dose for this indication. */
+  dose_corrected_from?: string;
   /** Server-set. True only when the drug is named in the excerpt cited for THIS
    *  patient. Presence elsewhere in the guideline is deliberately not enough. */
   indication_supported?: boolean | null;

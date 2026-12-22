@@ -784,6 +784,14 @@ class DrugRecommendation(_LLMOut):
             "quoted text only."
         ),
     )
+    dose_corrected_from: str = Field(
+        default="",
+        description=(
+            "Server-set, never model-authored: the dose the model wrote, when the "
+            "server replaced it with the formulary's dose for this indication "
+            "(rag_engine._correct_condition_dose)."
+        ),
+    )
     indication_supported: bool | None = Field(
         default=None,
         description=(

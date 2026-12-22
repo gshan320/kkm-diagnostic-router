@@ -587,6 +587,14 @@ export default function DiagnosticCard({ result }: { result: TriageResponse }) {
                                   : "DOSE NOT VERIFIED"}
                           </span>
                         )}
+                        {drug.dose_corrected_from && (
+                          <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-400">
+                            <span className="mr-1 inline-block rounded bg-amber-300 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
+                              DOSE CORRECTED BY THE APP
+                            </span>
+                            The model wrote: {drug.dose_corrected_from}
+                          </p>
+                        )}
                         {drug.dose_source_fukkm && (
                           <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
                             <span className="font-semibold text-slate-500">Formulary: </span>

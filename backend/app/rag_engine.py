@@ -4213,6 +4213,108 @@ def _check_dosing(
             log.warning("GROUNDING  %s", n)
 
 
+# Drugs whose too-low dose is replaced, not only flagged, with what the KKM source
+# says about the patients the replacement does not fit. Add a drug only after
+# reading its sources: the gates below were written for this one.
+_CORRECTABLE = {
+    "enoxaparin": "If CrCl is below 30 ml/min the dose is 1 mg/kg ONCE daily "
+                  "[Management of Acute Coronary Syndromes p30].",
+}
+_RENAL_CONCERN = re.compile(r"\brenal|kidney|\bnephr|\baki\b|\bckd\b|\besrf\b|dialysis|creatinine", re.I)
+_PROPHYLAXIS = re.compile(r"prophyla|prevent|\bvte\b|\bdvt\b", re.I)
+_NOT_SUBCUTANEOUS = re.compile(r"\biv\b|i\.v|intraven|bolus|infusion|loading", re.I)
+
+
+def _correct_condition_dose(diagnostic: DiagnosticSchema, req: TriageRequest) -> str:
+    """Replace a prophylaxis dose given for an acute coronary syndrome with the
+    formulary's dose for that indication. Returns the note to show, or "".
+
+    2026-12-22: Qwen3.5-9B wrote enoxaparin 40 mg once daily in every chest pain
+    report. _check_dosing flagged it, but the plan still said 40 mg. FUKKM 566
+    line iii gives 1 mg/kg every 12 hours.
+
+    Corrected only when the source leaves one answer: one per-kg dose with one
+    interval for this indication, and one plain subcutaneous dose from the model.
+    Left as written, and still flagged by _check_dosing, for anyone the ACS CPG
+    doses differently or whose risk is higher: aged 75 or over, any renal
+    concern, pregnant, already anticoagulated - and over 100 kg, where the first
+    doses may be capped. The replaced dose stays visible (dose_corrected_from)."""
+    for drug in diagnostic.drug_recommendations:
+        drug.dose_corrected_from = ""
+    primary = str(diagnostic.primary_diagnosis.condition or "").strip()
+    if (primary.lower() in _NO_DIAGNOSIS or not req.weight_kg or req.weight_kg > 100
+            or not config.PAEDIATRIC_AGE_YEARS <= req.age < 75 or req.pregnant):
+        return ""
+    patient = focus.strip_negated(_intake_text(req))
+    if (_RENAL_CONCERN.search(patient) or re.search(r"anticoagul", patient, re.I)
+            or any(re.search(p, patient, re.I) for p in contraindications.ANTICOAGULANTS)):
+        return ""
+    working = indications.concepts(primary)
+    notes: list[str] = []
+    for drug in diagnostic.drug_recommendations:
+        name = next((n for n in _CORRECTABLE if n in str(drug.drug_name or "").lower()), "")
+        written = str(drug.adult_dose or "").strip()
+        given = f"{written} {drug.route or ''} {drug.frequency or ''}"
+        if not name or _PROPHYLAXIS.search(str(drug.indication or "")) or _NOT_SUBCUTANEOUS.search(given):
+            continue
+        stated = dosing.parse(written)
+        match = _formulary_for(drug, req)
+        if match is None or len(stated) != 1 or stated[0].per_kg or stated[0].low != stated[0].high:
+            continue
+        lines: dict[str, str] = {}
+        for e in match.entries:
+            text, _ = dosing.segment_for_indication(
+                e.indication, e.dosage, lambda t: bool(indications.mentions(working, t, symmetric=True)))
+            if text:
+                lines.setdefault(text, f"FUKKM {e.fukkm_no}")
+        if len(lines) != 1:
+            continue
+        (text, ref), = lines.items()
+        source = dosing.parse(text)
+        every = re.findall(r"every\s+\d+\s*hours?", text, re.I)
+        if (len(source) != 1 or not source[0].per_kg or source[0].low != source[0].high or len(every) != 1
+                or not dosing.below(written, text, req.weight_kg, False, req.age)):
+            continue
+        worked = dosing.for_patient(text, req.weight_kg, False, req.age)
+        if not worked:
+            continue
+        amount, interval = worked.split(" (")[0], every[0].lower()
+        old = f"{stated[0].low:g}"
+        before = written if not drug.frequency or drug.frequency.lower() in written.lower() \
+            else f"{written}, {drug.frequency}"
+        drug.dose_corrected_from = before
+        drug.adult_dose, drug.frequency = worked, interval.capitalize()
+        caution = (("Renal function is not recorded: check it before giving. " if req.egfr is None else "")
+                   + _CORRECTABLE[name])
+        drug.cautions = f"{drug.cautions} {caution}".strip() if drug.cautions else caution
+
+        # The same order written as an action. Only a dose directly after the
+        # drug's own name: "enoxaparin and atorvastatin 40 mg" must not change.
+        order = re.compile(
+            rf"(\b{name}(?:\s+sodium)?(?:\s+(?:sc|s/c|subcutaneous(?:ly)?|injection))?\s*[(:]?\s*)"
+            rf"{re.escape(old)}\s*mg\b(?!\s*/)(\s*(?:sc|s/c|subcutaneous(?:ly)?)\b)?"
+            r"(?:\s*(?:once\s+(?:daily|a\s+day)|daily|od|every\s+24\s*hours?)\b)?", re.I)
+        unclear = []
+        for a in diagnostic.immediate_actions:
+            if a.origin == "source" or name not in str(a.action or "").lower():
+                continue
+            a.action = order.sub(rf"\g<1>{amount}\g<2> {interval}", a.action)
+            if re.search(rf"(?<![\d.]){re.escape(old)}\s*mg\b", a.action, re.I):
+                unclear.append(str(a.sequence))
+        others = [str(d.drug_name) for d in diagnostic.drug_recommendations
+                  if d is not drug and re.search(r"heparin|fondaparinux", str(d.drug_name or ""), re.I)]
+        note = (f"DOSE CORRECTED - {drug.drug_name}: the model wrote '{before}'. Replaced with {amount} {interval}, "
+                f"the formulary's dose for this indication: \"{_clip(text, 120)}\" x {req.weight_kg:g} kg [{ref}]. "
+                f"{caution}")
+        if others:
+            note += f" {', '.join(others)} is also listed: give one anticoagulant, not both."
+        if unclear:
+            note += f" Action {', '.join(unclear)} still mentions {old} mg: check which drug it belongs to."
+        notes.append(note)
+        log.warning("GROUNDING  %s", note)
+    return " ".join(notes)
+
+
 def _segment(raw: str, paediatric: bool, age: float | None) -> str:
     text, specific = dosing.segment_for_cohort(raw, paediatric)
     if specific and not text.strip():
@@ -5926,8 +6028,15 @@ shown are placeholders illustrating the type - they are NOT recommendations.
         _check_avoid_statements(diagnostic, req)
         _check_plan_against_cautions(diagnostic, req)
         _ground_action_quantities(diagnostic, topical)
+        # After the line above, which removes figures no passage states: a dose
+        # worked out for this weight is one. Before the checks, which then judge
+        # the corrected dose. The next call overwrites the warning field, so the
+        # note is added afterwards.
+        corrected = _correct_condition_dose(diagnostic, req)
         _check_dose_completeness(diagnostic, req)
         _check_dosing(diagnostic, req, topical)
+        if corrected:
+            diagnostic.dose_completeness_warning = f"{corrected} {diagnostic.dose_completeness_warning}".strip()
         _check_route_suitability(diagnostic, req)
         _check_contraindications(diagnostic, req)
         _gate_set_aside_actions(diagnostic, req)

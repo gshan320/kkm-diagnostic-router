@@ -457,6 +457,8 @@ function doseSources(drug: DrugRecommendation): string {
     ? `<span class="chip ${cls}">${esc(label)}</span>`
     : "";
   const lines: string[] = [];
+  if (drug.dose_corrected_from?.trim())
+    lines.push(`<div class="src"><span class="chip dose-warn">DOSE CORRECTED BY THE APP</span> The model wrote: ${esc(drug.dose_corrected_from)}</div>`);
   if (drug.dose_source_fukkm?.trim())
     lines.push(`<div class="src"><em>Formulary:</em> ${esc(drug.dose_source_fukkm)}</div>`);
   if (drug.dose_source_cpg?.trim())

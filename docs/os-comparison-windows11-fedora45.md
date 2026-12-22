@@ -62,7 +62,9 @@ Recorded case `acs-stemi-58m`. The Mac answers were rescored with today's answer
 
 - **Enoxaparin 40 mg once daily** was written in all three runs and in the website sample. That is below the treatment
   dose the formulary gives for this condition (1 mg/kg every 12 hours). The app flags it in red, "BELOW THIS
-  CONDITION'S DOSE", but does not correct it.
+  CONDITION'S DOSE". Since these runs the app also replaces it with the formulary dose for the patient's weight and
+  marks it as corrected. It leaves the flag only, with no change, for patients aged 75 or over, over 100 kg, pregnant,
+  already anticoagulated or with any renal concern. No report has been generated since that change.
 - None of the three `acs-stemi-58m` runs listed cardiogenic shock as a red flag.
 
 ## 3. Website sample "Adult chest pain, shocked"
