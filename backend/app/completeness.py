@@ -42,6 +42,10 @@ class Element:
     priority: bool = False
     # Dose the server appends from a table: a key of rag_engine._element_dose.
     dose: str = ""
+    # Not asked for when aortic dissection is suspected or diagnosed: this ACS
+    # checklist is also read when a dissection's differentials name a STEMI, and
+    # "Aspirin loading dose" was then added to the plan (2026-12-22).
+    not_in_dissection: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,16 +73,19 @@ PRESENTATIONS: tuple[Presentation, ...] = (
         "Management of Acute Coronary Syndromes (1st Ed, 2026)",
         (
             Element("Aspirin loading dose", (r"\baspirin", r"acetylsalicylic"),
-                    "Antiplatelet loading is the first pharmacological step in ACS."),
+                    "Antiplatelet loading is the first pharmacological step in ACS.",
+                    not_in_dissection=True),
             Element("Second antiplatelet (P2Y12)",
                     (r"\bclopidogrel", r"\bticagrelor", r"\bprasugrel", r"\bP2Y12\b",
                      r"dual antiplatelet", r"\bDAPT\b"),
-                    "Dual antiplatelet therapy, not aspirin alone, is the standard of care."),
+                    "Dual antiplatelet therapy, not aspirin alone, is the standard of care.",
+                    not_in_dissection=True),
             Element("Reperfusion decision (PCI or fibrinolysis)",
                     (r"\bPCI\b", r"percutaneous coronary", r"fibrinolysi", r"thrombolysi",
                      r"reperfusion", r"cath ?lab", r"angiograph"),
                     "Time to reperfusion determines myocardial salvage; a transfer time "
-                    "must be weighed against giving a fibrinolytic locally."),
+                    "must be weighed against giving a fibrinolytic locally.",
+                    not_in_dissection=True),
             Element("12-lead ECG", (r"\bECG\b", r"electrocardiogram"),
                     "Confirms territory and guides the reperfusion decision."),
             Element("Volume loading for RV infarction",
@@ -106,7 +113,7 @@ PRESENTATIONS: tuple[Presentation, ...] = (
                      r"alteplase", r"pharmaco-?\s*invasive"),
                     "Without a fallback the plan has no reperfusion where PCI is out of reach.",
                     when=(r"\bSTEMI\b", r"(?<!non[- ])\bST[- ]elevation\b"),
-                    ordered=True, priority=True, dose="fibrinolytic",
+                    ordered=True, priority=True, dose="fibrinolytic", not_in_dissection=True,
                     evidence=(r"primary PCI cannot be performed within 2 hours",
                               r"time delay to primary PCI is > ?120")),
         ),

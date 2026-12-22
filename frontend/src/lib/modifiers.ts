@@ -151,15 +151,17 @@ export const FACILITY: Option<Facility>[] = [
 ];
 
 /** Every option in one lookup, for rendering a saved intake in the report. */
-export const LABELS: Record<string, string> = Object.fromEntries(
+export const LABELS: Record<string, string> = {
+  // Saved intakes from before the two ECG options were separated.
+  st_elevations_or_depressions: "ST elevation or depression",
+  ...Object.fromEntries(
   [
-    // Saved intakes from before the two ECG options were separated.
-    { value: "st_elevations_or_depressions" as string, label: "ST elevation or depression" },
     ...APPEARANCE, ...BREATHING, ...PERFUSION, ...BLEEDING, ...ECG,
     ...FEVER_HISTORY, ...COMORBIDITIES, ...PAEDIATRIC_SIGNS, ...ARRIVAL,
     ...EXPOSURE, ...BEHAVIOURAL, ...PREGNANCY, ...FACILITY,
   ].map((o) => [o.value, o.label]),
-);
+  ),
+};
 
 export const labelFor = (value: string | null | undefined): string =>
   (value && LABELS[value]) || "";

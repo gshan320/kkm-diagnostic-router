@@ -204,12 +204,19 @@ figure checked against its page by `python -m app.regimens`. It is a stopgap for
 
 ## Known gaps (2026-12-22)
 
-- [ ] **The 2026-12-22 fixes are untested.** They compile, the front end type-checks and the new guideline lookups were
-      tried on the index. The backend test suite was not run and no report was generated, at the user's request.
+- [ ] **No report has been generated since the 2026-12-22 fixes.** All 22 backend test modules and the front-end type
+      check pass, but the whole path with the model running has not been tried.
 - [ ] **Negated history still triggers rules.** "No history of asthma" raises the asthma caution for beta-blockers:
       `_clinical_context` passes complaint and history to `contraindications.py` as typed. Stripping negated clauses
       could hide a real trigger, so it waits for typed facts (design point 2).
-- [ ] **No rule for aortic dissection.** `contraindications.py` does not block antithrombotics or fibrinolytics for it.
+- [x] **Aortic dissection** (fixed 2026-12-22, `tests/test_aortic_dissection.py`). Diagnosed or written in the intake:
+      fibrinolytics and blood thinners are removed. Signs only: fibrinolytics removed, blood thinners flagged. Only a
+      differential: one caution. KKM prints the rule for fibrinolysis only (ACS p171); the rest is general practice.
+- [ ] **Most of the ACS p171 list is not enforced.** With tenecteplase in the plan, these histories do not block it: a
+      past intracranial bleed, ischaemic stroke within 6 months, a cerebral AVM, a brain tumour, major surgery within a
+      month. The report only says "check the contraindications first [p171]".
+- [ ] **"Suspected internal bleeding" raises no rule.** With that box chosen, aspirin passes without a warning: the
+      bleeding rule looks for "active bleeding" or "haemorrhage", and the box's wording has neither.
 - [ ] **Duration is never checked** (design point 1).
 - [ ] **Posterior and right-sided ECG leads** (V7-V9, V3R/V4R; ACS CPG p25, p61, p85) are not prompted for.
 - [ ] **Doses by route cover ACS only.** The fibrinolysis and noradrenaline additions are ACS only too.

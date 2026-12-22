@@ -2282,6 +2282,17 @@ def _retrieval_terms(req: TriageRequest) -> str:
 
 
 # ------------------------------------------- contraindication checking
+def _dissection(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
+    """How the record stands on aortic dissection (contraindications.py)."""
+    considered = [str(getattr(d, "condition", "") or "") for d in diagnostic.differential_diagnoses]
+    considered += [str(getattr(f, "flag", "") or "") for f in diagnostic.red_flags]
+    # Line by line: "eyes tearing" and an old "back pain" are not one finding.
+    intake = (req.complaint, req.history, req.trauma_mechanism, req.modifiers_text(for_matching=True))
+    return contraindications.dissection_evidence(
+        " \n".join(focus.strip_negated(p) for p in intake if p),
+        str(getattr(diagnostic.primary_diagnosis, "condition", "") or ""), " \n".join(considered))
+
+
 def _clinical_context(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
     """The patient picture a contraindication rule is tested against.
 
@@ -2323,6 +2334,7 @@ def _clinical_context(req: TriageRequest, diagnostic: DiagnosticSchema) -> str:
         bits.append("age under 8")
     if req.pregnant:
         bits.append("pregnant")
+    bits.append(_dissection(req, diagnostic))
     return " \n".join(b for b in bits if b)
 
 
@@ -2341,6 +2353,41 @@ def _drop_negated(text: str) -> str:
     an ABSOLUTE contraindication against the correct drug. A guardrail that
     fires on the advice to avoid the harm is crying wolf."""
     return _NEGATED.sub(" ", text or "")
+
+
+# "Hold aspirin and heparin until the aorta is imaged" is the right order for a
+# suspected dissection. Ends where the same sentence starts something.
+_STOPPED = re.compile(r"\b(?:hold|stop\w*|discontinu\w*|ceas\w*|omit\w*|defer\w*|delay\w*|revers\w*|suspend\w*)\b"
+                      r"(?:(?!\b(?:give|start|administer|commence|begin|load)\b)[^.;,]){0,60}", re.I)
+_PCI = re.compile(r"\bPCI\b|percutaneous coronary|angiogra|cath(?:eteri[sz]ation|\s?lab)", re.I)
+
+
+def _dissection_orders(found: list, diagnostic: DiagnosticSchema) -> list:
+    """The dissection rules' findings that are about an ORDER. A test, a drug
+    whose cautions mention fibrinolysis, and "hold heparin" are not.
+
+    An action that offers PCI or fibrinolysis keeps its PCI: the line stays,
+    says that no fibrinolytic may be given, and the finding becomes a caution
+    on it. Removing the line would remove the PCI too."""
+    actions = {f"action {a.sequence}": a for a in diagnostic.immediate_actions}
+    out = []
+    for f in found:
+        if f.rule not in contraindications.DISSECTION_RULES:
+            out.append(f)
+            continue
+        action = actions.get(f.where)
+        if action is not None:
+            text = str(action.action or "")
+            if not contraindications.names_drug(f.rule, _STOPPED.sub(" ", _drop_negated(text))):
+                continue
+            if f.rule == "fibrinolytic_in_aortic_dissection" and _PCI.search(text):
+                action.action = f"{text.rstrip(' .')}. Do NOT give a fibrinolytic: {f.trigger}."
+                f = replace(f, severity="CAUTION")
+        elif not (f.where.startswith("drug: ")
+                  and contraindications.names_drug(f.rule, f.where.removeprefix("drug: "))):
+            continue
+        out.append(f)
+    return out
 
 
 def _check_contraindications(
@@ -2365,13 +2412,18 @@ def _check_contraindications(
         items.append((f"investigation: {x.test}", _drop_negated(f"{x.test} {x.rationale}")))
     for d in diagnostic.drug_recommendations:
         items.append((f"drug: {d.drug_name}", _drop_negated(
+                      # Not a dose given by route: heparin's "With fibrinolysis:
+                      # ..." line is not an order for a fibrinolytic.
                       " ".join(str(getattr(d, f, "") or "") for f in
                                ("drug_name", "indication", "adult_dose",
-                                "paediatric_dose", "route", "cautions")))))
+                                "paediatric_dose", "route", "cautions")
+                               if not (d.route_doses and f in ("adult_dose", "route"))))))
 
-    found = contraindications.check(_clinical_context(req, diagnostic), items)
-    # What the patient already takes, against the RECORDED state only.
-    home = contraindications.review_home(_patient_state(req), _drop_negated(req.current_medications))
+    found = _dissection_orders(contraindications.check(_clinical_context(req, diagnostic), items), diagnostic)
+    # What the patient already takes, against the RECORDED state - and a
+    # dissection the report itself diagnoses.
+    home = contraindications.review_home(f"{_patient_state(req)} \n{_dissection(req, diagnostic)}",
+                                         _drop_negated(req.current_medications))
     found += [replace(f, where="current medication - review before the next dose") for f in home]
     if not found:
         return
@@ -2382,11 +2434,13 @@ def _check_contraindications(
     # drug entry printed two identical rows on 2026-10-01.
     merged: dict[tuple[str, str], Contraindication] = {}
     for f in found:
-        key = (f.rule, f.item.strip().lower())
+        key = (f.rule, "" if f.rule in contraindications.ONE_ROW else f.item.strip().lower())
         where = f.where.replace("drug: ", "drug list: ")
         if key in merged:
             if where not in merged[key].where:
                 merged[key].where += f" and {where}"
+            if f.item.strip().lower() not in merged[key].item.lower():
+                merged[key].item += f", {f.item.strip()}"
             continue
         merged[key] = Contraindication(rule=f.rule, severity=f.severity, where=where,
                                        item=f.item, trigger=f.trigger, reason=f.reason)
@@ -2993,6 +3047,13 @@ def _gaps(req: TriageRequest, diagnostic: DiagnosticSchema, corpus: dict | None 
                                      _plan_orders(diagnostic))
     hand = [g for g in hand if _hand_applies(label, g.element, req,
                                              str(diagnostic.primary_diagnosis.condition or ""))]
+    torn = _dissection(req, diagnostic)
+    if torn.startswith((contraindications.DISSECTION_NAMED, contraindications.DISSECTION_SIGNS)):
+        # Signs alone hold back the fibrinolytic; a named dissection holds back
+        # every element that thins the blood or opens a coronary artery.
+        diagnosed = torn == contraindications.DISSECTION_NAMED
+        hand = [g for g in hand if not ((el := completeness.element(label, g.element)) and el.not_in_dissection
+                                        and (diagnosed or el.dose == "fibrinolytic"))]
     out = [_Gap(g.presentation, g.element, g.why, g.guideline) for g in hand]
     cs = _cards_for(diagnostic, req)
     if not cs:
@@ -3631,16 +3692,25 @@ def _check_finding_consistency(diagnostic: DiagnosticSchema, req: TriageRequest)
                                  "recorded - it cannot be excluded on that basis")
                     break
     primary_dx = str(diagnostic.primary_diagnosis.condition or "")
-    if re.search(r"\bSTEMI\b|(?<!non[- ])\bST[- ]elevation", primary_dx, re.I) and _ecg_st(req) in ("", "depression"):
-        what = ("ST depression only" if _ecg_st(req) == "depression" else
-                "no ST elevation" if req.ecg_findings and mts_table.ECG_ST_ELEVATION_OR_DEPRESSION not in
-                {e.value for e in req.ecg_findings} else
-                "ST elevation OR depression, not which" if req.ecg_findings else "no ECG")
-        notes.append(f"the working diagnosis says ST-elevation MI but the intake records {what} - confirm ST "
-                     "elevation on a 12-lead ECG before any fibrinolytic")
+    stemi = r"\bSTEMI\b|(?<!non[- ])\bST[- ](?:segment[- ])?elevation"
+    # An ECG typed into the history counts: "ECG: ST elevation II, III, aVF".
+    typed = focus.strip_negated(f"{req.complaint} \n{req.history}")
+    if (re.search(stemi, primary_dx, re.I) and _ecg_st(req) in ("", "depression")
+            and not re.search(stemi, typed, re.I)):
+        # A recorded ECG that does not show it contradicts the diagnosis. No ECG
+        # at all contradicts nothing: it only limits how sure the report can be.
+        if req.ecg_findings:
+            what = ("ST depression only" if _ecg_st(req) == "depression" else
+                    "ST elevation OR depression, not which" if mts_table.ECG_ST_ELEVATION_OR_DEPRESSION in
+                    {e.value for e in req.ecg_findings} else "no ST elevation")
+            notes.append(f"the working diagnosis says ST-elevation MI but the intake records {what} - confirm ST "
+                         "elevation on a 12-lead ECG before any fibrinolytic")
         if str(getattr(diagnostic.primary_diagnosis.confidence, "value",
                        diagnostic.primary_diagnosis.confidence)) == "HIGH":
             diagnostic.primary_diagnosis.confidence = Confidence.MODERATE
+            diagnostic.primary_diagnosis.reasoning = (
+                f"{diagnostic.primary_diagnosis.reasoning} [Confidence capped at MODERATE until a 12-lead ECG "
+                "shows ST elevation]").strip()
     # A differential that names a state the patient is already in ("Cardiogenic
     # shock - presence of hypotension and signs of shock", 2026-10-01) is the
     # patient's condition, not an alternative to exclude.
@@ -4560,6 +4630,9 @@ def _apply_route_doses(diagnostic: DiagnosticSchema, req: TriageRequest) -> str:
     if req.age < config.PAEDIATRIC_AGE_YEARS or primary.lower() in _NO_DIAGNOSIS:
         return ""
     routes = _acs_routes(req, primary)
+    if _dissection(req, diagnostic).startswith((contraindications.DISSECTION_NAMED,
+                                                contraindications.DISSECTION_SIGNS)):
+        routes = tuple(r for r in routes if r != regimens.LYSIS)
     done: list[str] = []
     for drug in diagnostic.drug_recommendations:
         name = str(drug.drug_name or "")

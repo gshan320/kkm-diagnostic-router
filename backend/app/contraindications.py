@@ -44,6 +44,8 @@ class Rule:
     # Also tested against the medicines the patient ALREADY takes: an acute
     # state (low BP, shock, bleeding, AKI) that makes the next dose harmful.
     review_home: bool = False
+    # Reported as one row naming every drug it touches, not a row per drug.
+    one_row: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,108 @@ OTHER_ANTIHYPERTENSIVES = (r"\bhydralazine", r"\bprazosin", r"\bterazosin", r"\b
 # A bare "eGFR" fired on every recorded value, "eGFR 90" included. An eGFR of
 # 30-59 is stated to the rules as "renal impairment" (schemas.modifier_lines).
 _LOW_EGFR = r"\beGFR\s*(?:of|is|:|=|<)?\s*[1-5]?\d(?:\.\d+)?(?![\d.])"
+
+# --------------------------------------------------------- aortic dissection
+# How sure the record is decides how hard the rule acts, so `dissection_evidence`
+# states it in one of these phrases and the rules match the phrase. The words
+# "aortic dissection" alone would not do: a model lists it as a differential of
+# most chest pain, and blocking aspirin on that would harm real infarcts.
+DISSECTION_NAMED = "aortic dissection is suspected or diagnosed"
+DISSECTION_SIGNS = "signs of aortic dissection recorded"
+DISSECTION_LISTED = "aortic dissection not yet excluded"
+
+_AORTIC = re.compile(r"\baort\w*[^.;,]{0,25}\bdissect\w*|\bdissect\w*[^.;,]{0,25}\baort\w*|"
+                     r"\bacute aortic syndrome\b|\bstanford (?:type )?[ab]\b", re.I)
+_DISSECTION = re.compile(r"\bdissect(?:ion|ing)\b", re.I)
+# KKM treats a carotid or vertebral dissection WITH antiplatelets (Ischaemic
+# Stroke CPG p111), and "dissecting forceps" are an instrument.
+_OTHER_DISSECTION = re.compile(r"carotid|vertebral|cervical|cerebral|intracranial|coronary|arter(?:y|ial)|"
+                               r"forceps|blunt|lymph|surgical", re.I)
+_EXCLUDED = re.compile(r"\b(?:excluded|ruled out|unlikely)\b", re.I)
+_STILL_OPEN = re.compile(r"\b(?:cannot|can't|could not|to|until|before|must|should|needs?|pending)\s+(?:\w+\s+){0,3}"
+                         r"(?:excluded|ruled out)\b", re.I)
+_IN_THE_PAST = re.compile(r"\b(?:previous|prior|old|past|history of|repaired|family history|father|mother|brother|"
+                          r"sister|sibling|parent)\b[^.;,]{0,40}$", re.I)
+_REPAIRED = re.compile(r"^[^.;,]{0,15}\brepair", re.I)
+# In a DIAGNOSIS: "ACS, rule out aortic dissection" is a suspicion beside another diagnosis.
+_HEDGED = re.compile(r"\b(?:rule out|exclude|excluding|r/o|vs\.?|versus|or|differential|consider)\b[^.;]{0,30}$|"
+                     r"^[^.;]{0,20}\b(?:to be excluded|not excluded)\b", re.I)
+
+_TRUNK = re.compile(r"\bchest\b|\bback\b|scapul|stern|abdom|epigastr", re.I)
+_TEARING = re.compile(r"\b(?:tearing|ripping|shearing)\b", re.I)
+_DIFFER = r"\b(?:unequal|asymmetric\w*|differ\w*|discrepan\w*)\b"
+_PULSES = r"\b(?:pulses|radials|(?:radial|femoral|brachial|carotid) pulse)\b"
+_UNEQUAL = re.compile(rf"pulse deficit|radio-?(?:radial|femoral) delay|"
+                      rf"{_DIFFER}[^.;,]{{0,30}}{_PULSES}|{_PULSES}[^.;,]{{0,30}}{_DIFFER}", re.I)
+# "Pain in both arms, different from his usual angina" is not a pressure difference.
+_ARMS_DIFFER = re.compile(rf"{_DIFFER}[^.;]{{0,40}}\barms\b|\barms\b[^.;]{{0,40}}{_DIFFER}", re.I)
+_PRESSURE = re.compile(r"\bS?BP\b|pressure|systolic", re.I)
+_EYE = re.compile(r"\beyes?\b|lacrimat", re.I)
+_MEDIASTINUM = re.compile(r"\bwiden\w*\s+(?:\w+\s+)?mediastin\w*|\bmediastin\w*[^.;,]{0,15}\bwiden\w*", re.I)
+_ARM_BP = re.compile(r"\b(right|left|R|L)\s+arm\b\D{0,15}(\d{2,3})\s*/\s*\d{2,3}|"
+                     r"(\d{2,3})\s*/\s*\d{2,3}\s*(?:mmHg)?\s*\(?(?:on |in )?(?:the )?(right|left|R|L)\s+arm\b", re.I)
+
+
+def _aortic_mentions(text: str) -> list[tuple[int, int]]:
+    """Where `text` names an AORTIC dissection. A bare "dissection" counts
+    unless the words around it name another artery or an instrument."""
+    out = [m.span() for m in _AORTIC.finditer(text)]
+    for m in _DISSECTION.finditer(text):
+        if any(s <= m.start() < e for s, e in out):
+            continue
+        if not _OTHER_DISSECTION.search(text[max(0, m.start() - 30):m.end() + 20]):
+            out.append(m.span())
+    return out
+
+
+def _dissection_signs(sentences: list[str], text: str) -> str:
+    """The recorded finding that points to a dissection, or ""."""
+    for s in sentences:
+        if _TEARING.search(s) and _TRUNK.search(s) and not _EYE.search(s):
+            return "tearing chest or back pain"
+        if _UNEQUAL.search(s) or (_ARMS_DIFFER.search(s) and _PRESSURE.search(s)):
+            return "unequal pulses or arm blood pressures"
+        if _MEDIASTINUM.search(s):
+            return "widened mediastinum"
+    arms: dict[str, float] = {}
+    for m in _ARM_BP.finditer(text):
+        arms[(m.group(1) or m.group(4))[0].lower()] = float(m.group(2) or m.group(3))
+    if len(arms) == 2 and abs(arms["r"] - arms["l"]) > 20:
+        return "systolic pressures more than 20 mmHg apart between the arms"
+    return ""
+
+
+def dissection_evidence(intake: str, primary: str, considered: str) -> str:
+    """One of the three phrases above, or "". `intake` is what was recorded,
+    with its negated clauses already removed; `primary` the working diagnosis;
+    `considered` the model's differentials and red flags.
+
+    An intake that says the dissection was excluded settles it, unless the
+    report itself diagnoses one. The intake outranks the model: tearing pain in
+    a plan for a heart attack is the case this exists for."""
+    spans = [] if _EXCLUDED.search(primary) and not _STILL_OPEN.search(primary) else _aortic_mentions(primary)
+    if any(not _HEDGED.search(primary[:s]) and not _HEDGED.search(primary[e:]) for s, e in spans):
+        return DISSECTION_NAMED
+    sentences = re.split(r"[.;\n]+", intake)
+    past = excluded = False
+    for sent in sentences:
+        for s, e in _aortic_mentions(sent):
+            if _EXCLUDED.search(sent) and not _STILL_OPEN.search(sent):
+                excluded = True
+            elif _IN_THE_PAST.search(sent[:s]) or _REPAIRED.search(sent[e:]):
+                past = True
+            else:
+                return DISSECTION_NAMED
+    if excluded:
+        return ""
+    signs = "named beside the working diagnosis" if spans else _dissection_signs(sentences, intake)
+    if signs:
+        return f"{DISSECTION_SIGNS} ({signs})"
+    return DISSECTION_LISTED if past or _aortic_mentions(considered) else ""
+
+
+# Class words as well as names: "start anticoagulation".
+_BLOOD_THINNERS = ANTIPLATELETS + ANTICOAGULANTS + (r"\banticoagula", r"\bantiplatelet", r"\bDAPT\b", r"\bP2Y12\b")
 
 
 RULES: tuple[Rule, ...] = (
@@ -157,6 +261,28 @@ RULES: tuple[Rule, ...] = (
          "ABSOLUTE",
          "Thrombolysis into an intracranial or surgical bleed is catastrophic. Haemorrhagic "
          "stroke must be excluded by imaging before any fibrinolytic is given."),
+    # KKM prints this for fibrinolysis only. For the blood thinners it is general
+    # medical practice, and the reason shown to the reader says so.
+    Rule("fibrinolytic_in_aortic_dissection", THROMBOLYTICS,
+         (DISSECTION_NAMED, DISSECTION_SIGNS + r" \([^)]*\)"),
+         "ABSOLUTE",
+         "Suspected aortic dissection is an absolute contraindication to fibrinolysis "
+         "[Management of Acute Coronary Syndromes p171]. Image the aorta first."),
+    Rule("blood_thinner_in_aortic_dissection", _BLOOD_THINNERS, (DISSECTION_NAMED,),
+         "ABSOLUTE",
+         "Antiplatelets and anticoagulants can worsen bleeding from a torn aorta. Hold them until the "
+         "aorta is imaged and a senior decides. This is general medical practice: KKM prints the rule "
+         "for fibrinolysis only (ACS p171).", review_home=True),
+    Rule("blood_thinner_with_signs_of_dissection", _BLOOD_THINNERS, (DISSECTION_SIGNS + r" \([^)]*\)",),
+         "CAUTION",
+         "Aortic dissection can look like a heart attack, and these medicines can worsen it. Exclude it "
+         "before giving them. This is general medical practice: KKM prints the rule for fibrinolysis only "
+         "(ACS p171).", review_home=True, one_row=True),
+    Rule("dissection_not_excluded", _BLOOD_THINNERS + THROMBOLYTICS, (DISSECTION_LISTED,),
+         "CAUTION",
+         "Aortic dissection is still being considered. Before giving these, check for tearing pain, unequal "
+         "pulses and a blood-pressure difference between the arms. If it is suspected, fibrinolysis is "
+         "absolutely contraindicated (ACS p171).", one_row=True),
     Rule("anticoagulant_in_thrombocytopenia", ANTICOAGULANTS + ANTIPLATELETS,
          (r"thrombocytopeni", r"platelet\s*(?:count)?\s*(?:of|is|:)?\s*(?:[1-9]?\d)\b",
           r"\bdengue\b"),
@@ -274,6 +400,16 @@ _COMPILED = tuple(
      [re.compile(p, re.I) for p in r.unless])
     for r in RULES
 )
+
+DISSECTION_RULES = frozenset({"fibrinolytic_in_aortic_dissection", "blood_thinner_in_aortic_dissection",
+                              "blood_thinner_with_signs_of_dissection", "dissection_not_excluded"})
+ONE_ROW = frozenset(r.name for r in RULES if r.one_row)
+
+
+def names_drug(rule_name: str, text: str) -> bool:
+    """`text` names a drug this rule is about."""
+    return any(p.search(text or "") for r, drugs, _, _ in _COMPILED if r.name == rule_name for p in drugs)
+
 
 _ALLERGY_RE = re.compile(
     r"allerg(?:y|ic|ies)\s*(?:to|:)?\s*([A-Za-z][A-Za-z0-9 ,/&+-]{2,80})", re.I)
